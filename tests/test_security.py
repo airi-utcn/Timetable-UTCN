@@ -211,7 +211,7 @@ def test_valid_inventory_upload_preserves_manual_events(client, auth, tmp_path, 
     assert response.status_code == 202
     assert [e['title'] for e in app.list_manual_events_db()] == ['Keep manual']
     assert [e['title'] for e in app.list_extracurricular_db()] == ['Keep extra']
-    assert app.list_calendar_urls()[0]['room'] == '40'
+    assert any(cal['room'] == '40' for cal in app.list_calendar_urls())
     launch.assert_called_once()
 
 

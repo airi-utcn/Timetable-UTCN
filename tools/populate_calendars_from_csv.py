@@ -104,32 +104,21 @@ def main():
             building = buildings_by_url.get(url, '')
             email = emails_by_url.get(url, '')
             html_url = html_urls_by_url.get(url, '')
-            cur.execute('INSERT OR IGNORE INTO calendars (url, name, building, email_address, enabled, created_at) VALUES (?, ?, ?, ?, 1, datetime("now"))', (url, name, building or None, email or None))
+            cur.execute("""INSERT OR IGNORE INTO calendars
+                           (url, name, building, email_address, enabled, created_at, from_publisher_csv)
+                           VALUES (?, ?, ?, ?, 1, datetime('now'), 1)""",
+                        (url, name, building or None, email or None))
             if cur.rowcount > 0:
                 added += 1
-            # If DB has no name and we have one from CSV, update it
-            try:
-                if name:
-                    cur.execute('SELECT name FROM calendars WHERE url = ?', (url,))
-                    r = cur.fetchone()
-                    db_name = r[0] if r else None
-                    if not db_name:
-                        cur.execute('UPDATE calendars SET name = ? WHERE url = ?', (name, url))
-            except Exception:
-                pass
-            # Always update building, email, room and html_url from CSV if available
-            try:
-                if building:
-                    cur.execute('UPDATE calendars SET building = ? WHERE url = ? AND (building IS NULL OR building = "")', (building, url))
-                if email:
-                    cur.execute('UPDATE calendars SET email_address = ? WHERE url = ? AND (email_address IS NULL OR email_address = "")', (email, url))
-                room = rooms_by_url.get(url)
-                if room:
-                    cur.execute('UPDATE calendars SET room = ? WHERE url = ? AND (room IS NULL OR room = "")', (room, url))
-                if html_url:
-                    cur.execute('UPDATE calendars SET html_url = ? WHERE url = ?', (html_url, url))
-            except Exception:
-                pass
+            cur.execute("""UPDATE calendars
+                           SET name = COALESCE(NULLIF(name, ''), ?),
+                               building = COALESCE(NULLIF(building, ''), ?),
+                               email_address = COALESCE(NULLIF(email_address, ''), ?),
+                               room = COALESCE(NULLIF(room, ''), ?),
+                               html_url = COALESCE(?, html_url)
+                           WHERE url = ? AND from_publisher_csv = 1""",
+                        (name, building or None, email or None, rooms_by_url.get(url),
+                         html_url or None, url))
         except Exception as e:
             print(f"Error adding {url}: {e}")
 

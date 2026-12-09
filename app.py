@@ -962,6 +962,34 @@ _db_init_lock = threading.Lock()
 _db_initialized = None
 
 
+def _migrate_calendar_sources(conn):
+    conn.execute('ALTER TABLE calendars ADD COLUMN from_publisher_csv INTEGER NOT NULL DEFAULT 0')
+    # Existing rows have no recorded origin. Use the saved inventory that
+    # populated this database and retain sources outside that inventory.
+    publisher_urls = {url for url, _, _ in read_rooms_publisher_csv(include_disabled=True)}
+    conn.executemany('UPDATE calendars SET from_publisher_csv = 1 WHERE id = ?', [
+        (row['id'],) for row in conn.execute('SELECT id, url FROM calendars')
+        if row['url'] in publisher_urls
+    ])
+
+    # Published Outlook links from https://airi.utcluj.ro/about/calendar.
+    airi_calendar = (
+        'https://outlook.office365.com/owa/calendar/'
+        '03fcfa83c4ac48e1ba0031c55a958c35%40campus.utcluj.ro/'
+        '4deb95cb924d4d80ae21dd1a539599a014540741905280907663/calendar'
+    )
+    ics_url, html_url = airi_calendar + '.ics', airi_calendar + '.html'
+    # Install with the schema change so deleting it in Admin survives restarts.
+    existing = conn.execute('UPDATE calendars SET from_publisher_csv = 0 WHERE url IN (?, ?)',
+                            (ics_url, html_url))
+    if not existing.rowcount:
+        conn.execute("""INSERT INTO calendars (url, html_url, name, building, created_at)
+                        VALUES (?, ?, ?, ?, ?)""",
+                     (ics_url, html_url, 'Atrium AIRi@UTCN',
+                      'UTCN AIRI - Artificial Intelligence Research Institute',
+                      datetime.now().isoformat()))
+
+
 def init_db():
     global _db_initialized
     path = pathlib.Path(DB_PATH).resolve()
@@ -983,6 +1011,8 @@ def init_db():
             for column in ('color', 'upn', 'building', 'room', 'email_address', 'html_url'):
                 if column not in columns:
                     conn.execute(f'ALTER TABLE calendars ADD COLUMN {column} TEXT')
+            if 'from_publisher_csv' not in columns:
+                _migrate_calendar_sources(conn)
             conn.execute("""CREATE TABLE IF NOT EXISTS extracurricular_events (
                 id INTEGER PRIMARY KEY, title TEXT, organizer TEXT, date TEXT,
                 time TEXT, location TEXT, category TEXT, description TEXT, created_at TEXT)""")
@@ -1050,34 +1080,18 @@ def migrate_from_files():
         except Exception:
             pass
 
-def add_calendar_url(url: str, name: str = None):
-    """Add a calendar URL to the database. Returns the calendar ID."""
+def add_calendar_url(url: str, name: str = None, color: str = None):
+    """Save an Admin-added calendar and return its ID."""
     with get_db_connection() as conn:
-        cur = conn.cursor()
-        try:
-            cur.execute('INSERT OR IGNORE INTO calendars (url, name, color, enabled, created_at) VALUES (?, ?, ?, 1, ?)',
-                        (url, name or '', None, datetime.now().isoformat()))
-            # Ensure URL is marked enabled even if it already existed
-            try:
-                cur.execute('UPDATE calendars SET enabled = 1 WHERE url = ?', (url,))
-            except Exception:
-                pass
-            conn.commit()
-            # Get the ID (either newly inserted or existing)
-            cur.execute('SELECT id FROM calendars WHERE url = ?', (url,))
-            row = cur.fetchone()
-            return row['id'] if row else None
-        except Exception:
-            return None
-
-def update_calendar_metadata(url: str, name: str = None, color: str = None):
-    try:
-        with get_db_connection() as conn:
-            cur = conn.cursor()
-            cur.execute('UPDATE calendars SET name = ?, color = ? WHERE url = ?', (name or '', color or None, url))
-            conn.commit()
-    except Exception:
-        pass
+        row = conn.execute("""INSERT INTO calendars
+                            (url, name, color, enabled, created_at, from_publisher_csv)
+                            VALUES (?, ?, ?, 1, ?, 0)
+                            ON CONFLICT(url) DO UPDATE SET enabled = 1, from_publisher_csv = 0,
+                                name = COALESCE(excluded.name, calendars.name),
+                                color = COALESCE(excluded.color, calendars.color)
+                            RETURNING id""",
+                           (url, name or None, color or None, datetime.now().isoformat())).fetchone()
+        return row['id']
 
 def _disabled_sources():
     init_db()
@@ -1137,11 +1151,24 @@ def delete_extracurricular_db(ev_id: int):
         conn.commit()
 
 
-def delete_calendar_db(cal_id: int):
-    with get_db_connection() as conn:
-        cur = conn.cursor()
-        cur.execute('DELETE FROM calendars WHERE id = ?', (cal_id,))
-        conn.commit()
+def _remove_calendar_snapshots(out_dir, removed):
+    for source in removed:
+        (out_dir / f'events_{source}.json').unlink(missing_ok=True)
+        (out_dir / f'extract_{source}.stdout.txt').unlink(missing_ok=True)
+        (out_dir / f'extract_{source}.stderr.txt').unlink(missing_ok=True)
+    # The schedule builder can fall back to the legacy file when the last
+    # per-calendar snapshot disappears.
+    legacy = out_dir / 'events.json'
+    if removed and legacy.exists():
+        update_json(legacy, lambda events: [ev for ev in events if ev.get('source') not in removed],
+                    default=[])
+
+
+def _invalidate_calendar_caches():
+    with _file_cache_lock:
+        _file_cache.clear()
+    with _fp_cache_lock:
+        _fp_cache['ts'] = 0
 
 
 def delete_manual_db(man_id: int):
@@ -1263,6 +1290,12 @@ def _run_extractor_for_url(url: str, calendar_name: str = None, html_url: str = 
         validate_calendar_url(html_url)
     h = hashlib.sha1(url.encode('utf-8')).hexdigest()[:8]
     with file_lock(pathlib.Path('playwright_captures') / f'.calendar_{h}.lock'):
+        init_db()
+        with get_db_connection() as conn:
+            calendar = conn.execute('SELECT html_url FROM calendars WHERE url = ?', (url,)).fetchone()
+        if calendar is None:
+            return 1
+        html_url = html_url or calendar['html_url']
         from tools.import_status import record_result
         output = pathlib.Path('playwright_captures') / f'events_{h}.json'
         before = output.stat().st_mtime_ns if output.exists() else None
@@ -1857,8 +1890,8 @@ def cleanup_old_events(cutoff_days: int = 60, base_dir: str | pathlib.Path | Non
     }
 
 
-def read_rooms_publisher_csv():
-    """Return list of (url, name) from Rooms_PUBLISHER_HTML-ICS(in).csv in file order.
+def read_rooms_publisher_csv(*, include_disabled=False):
+    """Return (url, name, html_url) tuples from the publisher CSV in file order.
 
     Prefer the ICS column (index 5) then the HTML column (index 4). If a header
     row is present (contains 'Published' or 'Nume_Sala'), it will be skipped.
@@ -1941,6 +1974,8 @@ def read_rooms_publisher_csv():
                     out.append((url, name, html_fallback))
     except Exception:
         return []
+    if include_disabled:
+        return out
     disabled = _disabled_sources()
     return [entry for entry in out if hashlib.sha1(entry[0].encode()).hexdigest()[:8] not in disabled]
 
@@ -3144,10 +3179,10 @@ def admin_api_status():
 @app.route('/admin/set_calendar_url', methods=['POST'])
 @require_admin
 def admin_set_calendar_url():
-    """Save the calendar URL to config and immediately start importing events."""
+    """Save a calendar outside the publisher inventory and start importing it."""
     url = request.form.get('calendar_url', '').strip()
-    name = request.form.get('calendar_name') or request.form.get('calendar_name', '')
-    color = request.form.get('calendar_color') or request.form.get('calendar_color', None)
+    name = request.form.get('calendar_name', '').strip()
+    color = request.form.get('calendar_color')
 
     # Check if this is an API call (wants JSON response)
     wants_json = request.headers.get('Accept', '').startswith('application/json') or request.is_json
@@ -3162,31 +3197,12 @@ def admin_set_calendar_url():
     except UnsafeCalendarURL as exc:
         return jsonify({'error': str(exc)}), 400
 
-    # Ensure DB initialized and save calendar
-    calendar_id = None
     try:
         init_db()
-        calendar_id = add_calendar_url(url, name)
-        # persist optional metadata (name/color)
-        update_calendar_metadata(url, name=name, color=color)
+        calendar_id = add_calendar_url(url, name, color)
     except Exception:
-        # fallback to file if DB unavailable
-        config_dir = pathlib.Path('config')
-        config_dir.mkdir(exist_ok=True)
-        config_file = config_dir / 'calendar_config.json'
-        config = {}
-        if config_file.exists():
-            try:
-                with open(config_file, 'r', encoding='utf-8') as f:
-                    config = json.load(f)
-            except Exception:
-                pass
-        config['calendar_url'] = url
-        if name:
-            config['calendar_name'] = name
-        if color:
-            config['calendar_color'] = color
-        atomic_write_json(config_file, config)
+        app.logger.exception('Could not save calendar')
+        return jsonify({'success': False, 'message': 'Could not save calendar.'}), 500
 
     # Immediately start importing events from this calendar in background
     if url and not extractor_state.get('running'):
@@ -3212,7 +3228,7 @@ def admin_set_calendar_url():
 @app.route('/admin/upload_rooms_publisher', methods=['POST'])
 @require_admin
 def admin_upload_rooms_publisher():
-    """Replace the room inventory without erasing independent event records."""
+    """Replace only the calendars managed through the publisher inventory."""
     import io
     from contextlib import ExitStack
     from tools.room_csv import room_from_sala_name
@@ -3249,43 +3265,42 @@ def admin_upload_rooms_publisher():
             if not acquired:
                 return jsonify({'success': False, 'message': 'An import is running; retry after it finishes.'}), 409
             init_db()
-            old_calendars = list_calendar_urls()
-            urls = set(calendars) | {cal['url'] for cal in old_calendars if cal['url']}
             with ExitStack() as stack:
-                for url in sorted(urls):
-                    h = hashlib.sha1(url.encode()).hexdigest()[:8]
-                    if not stack.enter_context(file_lock(out_dir / f'.calendar_{h}.lock', blocking=False)):
-                        return jsonify({'success': False, 'message': 'A calendar import is running; retry later.'}), 409
-                config = pathlib.Path(__file__).parent / 'config'
-                target = config / 'Rooms_PUBLISHER_HTML-ICS(in).csv'
-                if target.exists():
-                    atomic_write_bytes(target.with_name(target.name + '.bak'), target.read_bytes())
                 with get_db_connection() as conn:
                     conn.execute('BEGIN IMMEDIATE')
+                    old_urls = {row['url'] for row in conn.execute(
+                        'SELECT url FROM calendars WHERE from_publisher_csv = 1 AND url IS NOT NULL')}
+                    for url in sorted(old_urls | calendars.keys()):
+                        h = hashlib.sha1(url.encode()).hexdigest()[:8]
+                        if not stack.enter_context(file_lock(out_dir / f'.calendar_{h}.lock', blocking=False)):
+                            return jsonify({'success': False, 'message': 'A calendar import is running; retry later.'}), 409
+                    metadata = {}
                     for url, (name, email, building, room, html_url) in calendars.items():
-                        conn.execute("""INSERT INTO calendars
-                            (url, name, email_address, building, room, html_url, enabled, created_at)
-                            VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+                        saved = conn.execute("""INSERT INTO calendars
+                            (url, name, email_address, building, room, html_url, enabled, created_at, from_publisher_csv)
+                            VALUES (?, ?, ?, ?, ?, ?, 1, ?, 1)
                             ON CONFLICT(url) DO UPDATE SET name=excluded.name,
                             email_address=excluded.email_address, building=excluded.building,
-                            room=excluded.room, html_url=excluded.html_url""",
+                            room=excluded.room, html_url=excluded.html_url
+                            WHERE calendars.from_publisher_csv = 1""",
                             (url, name, email, building, room, html_url, datetime.now().isoformat()))
-                    conn.execute('DELETE FROM calendars WHERE url NOT IN (' + ','.join('?' for _ in calendars) + ')', tuple(calendars))
+                        if saved.rowcount:
+                            metadata[hashlib.sha1(url.encode()).hexdigest()[:8]] = {
+                                'name': name, 'url': url, 'building': building, 'room': room,
+                            }
+                    removed_urls = old_urls - calendars.keys()
+                    conn.executemany('DELETE FROM calendars WHERE url = ?', [(url,) for url in removed_urls])
+                    target = pathlib.Path(__file__).parent / 'config' / 'Rooms_PUBLISHER_HTML-ICS(in).csv'
+                    if target.exists():
+                        atomic_write_bytes(target.with_name(target.name + '.bak'), target.read_bytes())
                     atomic_write_bytes(target, content)
-                wanted = {hashlib.sha1(url.encode()).hexdigest()[:8] for url in calendars}
-                for path in out_dir.glob('events_*.json'):
-                    if path.stem.removeprefix('events_') not in wanted:
-                        path.unlink(missing_ok=True)
-                metadata = {hashlib.sha1(url.encode()).hexdigest()[:8]: {
-                    'name': values[0], 'url': url, 'building': values[2], 'room': values[3],
-                } for url, values in calendars.items()}
+                removed = {hashlib.sha1(url.encode()).hexdigest()[:8] for url in removed_urls}
+                _remove_calendar_snapshots(out_dir, removed)
                 update_json(out_dir / 'calendar_map.json', lambda old: {
-                    key: {**old.get(key, {}), **value} for key, value in metadata.items()
+                    **{key: value for key, value in old.items() if key not in removed},
+                    **{key: {**old.get(key, {}), **value} for key, value in metadata.items()},
                 })
-                with _file_cache_lock:
-                    _file_cache.clear()
-                with _fp_cache_lock:
-                    _fp_cache['ts'] = 0
+                _invalidate_calendar_caches()
     except Exception:
         app.logger.exception('Could not update publisher inventory')
         return jsonify({'success': False, 'message': 'Could not save publisher inventory.'}), 500
@@ -3317,30 +3332,29 @@ def admin_import_calendar():
         if not name:
             name = json_data.get('name')
 
-    # If calendar_id provided, fetch URL from database
+    # Refresh a calendar selected by ID without changing its ownership.
+    calendar = None
     if calendar_id and not url:
-        try:
-            init_db()
-            calendars = list_calendar_urls()
-            for cal in calendars:
-                if cal.get('id') == calendar_id:
-                    url = cal.get('url')
-                    break
-        except Exception:
-            pass
+        init_db()
+        with get_db_connection() as conn:
+            calendar = conn.execute('SELECT url, name FROM calendars WHERE id = ?', (calendar_id,)).fetchone()
+        if calendar is None:
+            return jsonify({'success': False, 'message': 'Calendar not found.'}), 404
+        url, name = calendar['url'], calendar['name']
 
     if url:
         try:
-            url = validate_calendar_url(url)
+            validated_url = validate_calendar_url(url)
         except UnsafeCalendarURL as exc:
             return jsonify({'error': str(exc)}), 400
-        try:
-            init_db()
-            add_calendar_url(url, name)
-            # update metadata (name/color) in case the calendar already existed
-            update_calendar_metadata(url, name=name, color=color)
-        except Exception:
-            pass
+        if calendar is None:
+            url = validated_url
+            try:
+                init_db()
+                add_calendar_url(url, name, color)
+            except Exception:
+                app.logger.exception('Could not save calendar')
+                return jsonify({'success': False, 'message': 'Could not save calendar.'}), 500
 
     failed_only = request.form.get('failed_only') == '1'
     if failed_only:
@@ -3455,54 +3469,35 @@ def admin_delete_calendar():
 
     try:
         init_db()
+        out_dir = pathlib.Path('playwright_captures')
+        with file_lock(out_dir / '.full_extraction.lock', blocking=False) as available:
+            if not available:
+                return jsonify({'success': False, 'message': 'An import is running; retry after it finishes.'}), 409
+            with get_db_connection() as conn:
+                conn.execute('BEGIN IMMEDIATE')
+                row = conn.execute('SELECT url FROM calendars WHERE id = ?', (cal_id,)).fetchone()
+                if row and row['url']:
+                    h = hashlib.sha1(row['url'].encode()).hexdigest()[:8]
+                    with file_lock(out_dir / f'.calendar_{h}.lock', blocking=False) as available:
+                        if not available:
+                            return jsonify({'success': False, 'message': 'This calendar is importing; retry later.'}), 409
+                        _remove_calendar_snapshots(out_dir, {h})
+                        map_path = out_dir / 'calendar_map.json'
+                        if map_path.exists():
+                            update_json(map_path, lambda old: {key: value for key, value in old.items() if key != h})
+                        conn.execute('DELETE FROM calendars WHERE id = ?', (cal_id,))
+                        conn.commit()
+                elif row:
+                    conn.execute('DELETE FROM calendars WHERE id = ?', (cal_id,))
+            _invalidate_calendar_caches()
 
-        # 1. Get URL to identify files to delete
-        url = None
-        with get_db_connection() as conn:
-            cur = conn.cursor()
-            cur.execute('SELECT url FROM calendars WHERE id = ?', (cal_id,))
-            row = cur.fetchone()
-            if row:
-                url = row['url']
-
-        if url:
-            # 2. Delete associated files
-            try:
-                h = hashlib.sha1(url.encode('utf-8')).hexdigest()[:8]
-                out_dir = pathlib.Path('playwright_captures')
-
-                # Delete events file
-                events_file = out_dir / f'events_{h}.json'
-                if events_file.exists():
-                    events_file.unlink()
-
-                # Delete log files
-                (out_dir / f'extract_{h}.stdout.txt').unlink(missing_ok=True)
-                (out_dir / f'extract_{h}.stderr.txt').unlink(missing_ok=True)
-
-                # 3. Update calendar_map.json
-                map_path = out_dir / 'calendar_map.json'
-                if map_path.exists():
-                    try:
-                        with open(map_path, 'r', encoding='utf-8') as f:
-                            cmap = json.load(f)
-                        if h in cmap:
-                            update_json(map_path, lambda current: {k: v for k, v in current.items() if k != h})
-                    except Exception:
-                        pass
-            except Exception as e:
-                print(f"Error cleaning up files for calendar {cal_id}: {e}")
-
-        # 4. Delete from DB
-        delete_calendar_db(cal_id)
-
-        # 5. Regenerate merged events and schedule
         today = date.today()
         ensure_schedule(today, today + timedelta(days=7))
 
         return jsonify({'success': True, 'message': 'Calendar deleted and events removed'})
-    except Exception as e:
-        return jsonify({'success': False, 'message': f'Failed to delete calendar: {e}'}), 500
+    except Exception:
+        app.logger.exception('Could not delete calendar %s', cal_id)
+        return jsonify({'success': False, 'message': 'Could not delete calendar.'}), 500
 
 
 @app.route('/admin/update_calendar_color', methods=['POST'])

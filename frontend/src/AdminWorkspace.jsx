@@ -304,7 +304,7 @@ export default function AdminWorkspace({
               <Icon name="close" size={16} />
             </button>
           </div>
-          <p>Upload your calendar inventory or download the current CSV.</p>
+          <p>Uploading a CSV replaces the room inventory and keeps calendars added manually.</p>
           <div className="admin-csv-controls">
             <label>
               Calendar inventory

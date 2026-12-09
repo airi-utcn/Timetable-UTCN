@@ -24,6 +24,11 @@ echo "╔═══════════════════════�
 echo "║  UTCN Timetable - Starting (32GB/16vCPU optimized)         ║"
 echo "╚══════════════════════════════════════════════════════════════╝"
 
+# Initialize before syncing the shipped CSV so schema migrations can use
+# the previous inventory stored on the volume.
+echo "⏳ Running database setup..."
+python3 /app/tools/init_db.py || true
+
 # ── Sync shipped CSV into the config volume ──
 # /app/config is a named volume: after the first run it permanently shadows
 # the image's config directory, so a CSV updated in the repo (e.g. with new
@@ -49,10 +54,6 @@ if [ "${KEEP_VOLUME_CSV:-0}" != "1" ] && [ -f "/app/config_dist/$CSV_NAME" ]; th
         fi
     done
 fi
-
-# ── Database setup ──
-echo "⏳ Running database setup..."
-python3 /app/tools/init_db.py || true
 
 # ── Populate calendars from CSV (if present) ──
 echo "⏳ Populating calendars from CSV..."
