@@ -156,7 +156,7 @@ Below are the most important HTTP endpoints, their parameters, behavior and note
    - Useful fields: `events_count`, `events_count_by_schedule`, `events_count_global_json`, `last_import`, `extractor_running`, `extractor_progress`, and `planned_order`.
 
 - POST /admin/set_calendar_url
-   - Purpose: Add (or enable) a calendar URL in the DB and immediately start importing it in background.
+   - Purpose: Add or enable a calendar and start importing it in the background. Calendars saved here stay configured until an admin deletes them.
    - Form fields: `calendar_url` (required), `calendar_name`, `calendar_color`.
    - Returns JSON when request `Accept` header includes `application/json` or when called as JSON. Otherwise redirects to admin UI.
 
@@ -166,8 +166,8 @@ Below are the most important HTTP endpoints, their parameters, behavior and note
    - If a specific URL is provided, the server runs per-URL extraction in a background thread. If no URL provided, it launches the robust full extraction (`tools/run_full_extraction.py`) as a detached subprocess and returns 202 (scheduled).
 
 - POST /admin/upload_rooms_publisher
-   - Purpose: Upload a canonical CSV (`Rooms_PUBLISHER_HTML-ICS(in).csv`) that defines the authoritative list of calendars to extract.
-   - Behavior: Writes the CSV into `config/`, `playwright_captures/` and repo root (backing up any existing file), clears DB calendar/manual/extracurricular tables, removes per-calendar extracted files, writes minimal placeholder `events.json`/`schedule_by_room.json` so UI does not return 500 during the import, and schedules a full detached import using `tools/run_full_extraction.py`.
+   - Purpose: Replace the room inventory managed by the publisher CSV.
+   - Behavior: Saves the CSV in `config/`, keeps a backup of the previous file and schedules a full import. Calendars added in Admin stay configured with their imported events. Manual and extracurricular events are retained.
 
 - POST /generate_events and GET /generate_status
    - `/generate_events` starts the extractor in a background thread and returns 202 if started. Useful for manual runs when you don't want the detached full-import runner.

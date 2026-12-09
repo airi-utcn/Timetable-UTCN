@@ -20,21 +20,9 @@ DB_PATH = Path('data') / 'app.db'
 
 
 def ensure_db():
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(str(DB_PATH)) as conn:
-        cur = conn.cursor()
-        cur.execute('''
-            CREATE TABLE IF NOT EXISTS calendars (
-                id INTEGER PRIMARY KEY,
-                url TEXT UNIQUE,
-                name TEXT,
-                color TEXT,
-                enabled INTEGER DEFAULT 1,
-                created_at TEXT,
-                last_fetched TEXT
-            )
-        ''')
-        conn.commit()
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from app import init_db
+    init_db()
 
 
 def import_csv(csv_path: Path):
@@ -63,26 +51,19 @@ def import_csv(csv_path: Path):
                     continue
                 name = (row.get('Nume_Sala') or row.get('Email_Sala') or '').strip()
 
-                # Insert or ignore based on unique url
-                cur.execute('INSERT OR IGNORE INTO calendars (url, name, color, enabled, created_at) VALUES (?, ?, ?, 1, ?)',
-                            (url, name or '', None, datetime.utcnow().isoformat()))
+                cur.execute('''INSERT OR IGNORE INTO calendars (url, name, enabled, created_at, from_publisher_csv)
+                               VALUES (?, ?, 1, ?, 1)''',
+                            (url, name, datetime.now().isoformat()))
                 if cur.rowcount > 0:
                     inserted += 1
-                # Ensure this URL is enabled even if it already existed
-                try:
-                    cur.execute('UPDATE calendars SET enabled = 1 WHERE url = ?', (url,))
-                except Exception:
-                    pass
                 else:
-                    # existing row - if name empty in DB and current name non-empty, update it
-                    if name:
-                        cur.execute('SELECT name FROM calendars WHERE url = ?', (url,))
-                        r = cur.fetchone()
-                        db_name = r[0] if r else None
-                        if not db_name:
-                            cur.execute('UPDATE calendars SET name = ? WHERE url = ?', (name, url))
-                            updated_name += 1
                     skipped += 1
+                    cur.execute('UPDATE calendars SET enabled = 1 WHERE url = ? AND from_publisher_csv = 1', (url,))
+                    if name:
+                        cur.execute("""UPDATE calendars SET name = ?
+                                       WHERE url = ? AND from_publisher_csv = 1 AND COALESCE(name, '') = ''""",
+                                    (name, url))
+                        updated_name += cur.rowcount
         conn.commit()
 
     print(f"Imported: {inserted}, Skipped(existing/no-url): {skipped}, Updated names: {updated_name}")

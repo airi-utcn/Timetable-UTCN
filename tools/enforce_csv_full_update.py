@@ -72,8 +72,8 @@ def main():
     conn = sqlite3.connect(str(db_path))
     cur = conn.cursor()
 
-    # Get all calendars
-    cur.execute('SELECT id, url, name, building, email_address, room FROM calendars')
+    cur.execute('''SELECT id, url, name, building, email_address, room
+                   FROM calendars WHERE from_publisher_csv = 1''')
     calendars = cur.fetchall()
 
     matched = 0
@@ -97,7 +97,7 @@ def main():
             if updates:
                 set_clause = ', '.join(f'{k} = ?' for k in updates)
                 values = list(updates.values()) + [cal_id]
-                cur.execute(f'UPDATE calendars SET {set_clause} WHERE id = ?', values)
+                cur.execute(f'UPDATE calendars SET {set_clause} WHERE id = ? AND from_publisher_csv = 1', values)
                 updated += 1
                 print(f"Updated calendar {cal_id}: {updates}")
 
