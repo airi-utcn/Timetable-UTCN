@@ -2623,13 +2623,3 @@ svg {
     opacity: 0;
   }
 }
-
-.tv-logo {
-  width: 86px;
-  height: auto;
-  flex: none;
-  margin-right: 12px;
-}
-.tv-exit:focus-within {
-  opacity: 1;
-}

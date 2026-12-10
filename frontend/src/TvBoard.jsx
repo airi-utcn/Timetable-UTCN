@@ -1,5 +1,5 @@
 import logoLight from './assets/utcn-logo-light.svg'
-import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
+import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react'
 import {
   CANONICAL_BUILDINGS, buildingLabel, normalizeBuilding,
   formatHM, localDateStr, addLocalDays, eventStatus, activityType, TYPE_LABELS,
@@ -9,13 +9,13 @@ import {
 const REFRESH_MS = 5 * 60 * 1000   // data refresh
 const PAGE_MS = 12 * 1000          // rotate long lists
 
-function cardsPerTvPage() {
-  if (typeof window === 'undefined') return 5
-  const { innerWidth: w, innerHeight: h } = window
-  const stacked = w / Math.max(h, 1) < 4 / 3
-  if (stacked) return h < 1000 ? 2 : 3
-  if (h < 760) return 4
-  return 5
+function cardsThatFit(list) {
+  const { gridAutoRows, rowGap } = window.getComputedStyle(list)
+  const cardHeight = parseFloat(gridAutoRows)
+  const gap = parseFloat(rowGap) || 0
+  const height = list.getBoundingClientRect().height
+  // There is no gap after the last card.
+  return cardHeight > 0 ? Math.max(1, Math.floor((height + gap) / (cardHeight + gap))) : 1
 }
 
 function readBuildingParam() {
@@ -43,13 +43,17 @@ const TvCard = React.memo(function TvCard({ ev, now, calendars }) {
         <div className="end">{ev.end ? formatHM(ev.end) : ''}</div>
       </div>
       <div className="tv-card-main">
-        <div className="tv-card-title">{ev.display_title || ev.title}</div>
+        <div className="tv-card-title" title={ev.display_title || ev.title}>{ev.display_title || ev.title}</div>
         <div className="tv-card-meta">
           {type && <span className={typeChipClass(type)}>{TYPE_LABELS[type]}</span>}
-          {grp && <span>{grp}</span>}
-          {ev.professor && <span>{ev.professor}</span>}
-          <span className={'status status-' + st.key}>{statusText}</span>
+          <span className={'status status-' + st.key}><span>{statusText}</span></span>
         </div>
+        {(grp || ev.professor) && (
+          <div className="tv-card-meta tv-card-details">
+            {grp && <span title={grp}>{grp}</span>}
+            {ev.professor && <span title={ev.professor}>{ev.professor}</span>}
+          </div>
+        )}
       </div>
       <div className="tv-card-room">
         <div className="label">ROOM</div>
@@ -78,19 +82,15 @@ export default function TvBoard({ onExit }) {
   const [now, setNow] = useState(new Date())
   const [page, setPage] = useState(0)
   const [building, setBuilding] = useState(readBuildingParam)
-  const [cardsPerPage, setCardsPerPage] = useState(cardsPerTvPage)
+  const [capacity, setCapacity] = useState({ now: 1, next: 1 })
   const abortRef = useRef(null)
+  const nowListRef = useRef(null)
+  const nextListRef = useRef(null)
 
   // 1-second clock
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 1000)
     return () => clearInterval(t)
-  }, [])
-
-  useEffect(() => {
-    const onResize = () => setCardsPerPage(cardsPerTvPage())
-    window.addEventListener('resize', onResize)
-    return () => window.removeEventListener('resize', onResize)
   }, [])
 
   const fetchData = useCallback(async () => {
@@ -191,15 +191,38 @@ export default function TvBoard({ onExit }) {
       a.localeCompare(b, undefined, { numeric: true }))
   }, [calendars, nowEvents, building])
 
-  const paginate = (list) => {
+  useLayoutEffect(() => {
+    const nowList = nowListRef.current
+    const nextList = nextListRef.current
+    if (!nowList || !nextList) return
+
+    const updateCapacity = () => {
+      const now = cardsThatFit(nowList)
+      const next = cardsThatFit(nextList)
+      setCapacity(current => current.now === now && current.next === next ? current : { now, next })
+    }
+
+    updateCapacity()
+    // The available space can also change when the header, footer or error message reflows.
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updateCapacity)
+    observer?.observe(nowList)
+    observer?.observe(nextList)
+    window.addEventListener('resize', updateCapacity)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', updateCapacity)
+    }
+  }, [loading])
+
+  const paginate = (list, cardsPerPage) => {
     if (list.length <= cardsPerPage) return { items: list, pages: 1, current: 0 }
     const pages = Math.ceil(list.length / cardsPerPage)
     const current = page % pages
     return { items: list.slice(current * cardsPerPage, (current + 1) * cardsPerPage), pages, current }
   }
 
-  const nowPage = paginate(nowEvents)
-  const nextPage = paginate(nextEvents)
+  const nowPage = paginate(nowEvents, capacity.now)
+  const nextPage = paginate(nextEvents, capacity.next)
 
   const timeStr = now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
   const secStr = String(now.getSeconds()).padStart(2, '0')
@@ -209,8 +232,6 @@ export default function TvBoard({ onExit }) {
 
   return (
     <div className="tv">
-      <button className="btn ghost tv-exit" onClick={onExit} title="Exit display mode">✕ Exit</button>
-
       <header className="tv-header">
         <div className="tv-brand">
           <img className="tv-logo" src={logoLight} alt="UTCN" width="86" height="55" />
@@ -237,6 +258,7 @@ export default function TvBoard({ onExit }) {
           <div className="time">{timeStr}<span className="sec">:{secStr}</span></div>
           <div className="date">{dateStr}</div>
         </div>
+        <button className="btn ghost tv-exit" onClick={onExit} title="Exit display mode">✕ Exit</button>
       </header>
 
       {error && <div className="alert alert-error"><strong>Connection issue:</strong> {error} — showing last known data.</div>}
@@ -257,7 +279,7 @@ export default function TvBoard({ onExit }) {
                 {nowEvents.length}{nowPage.pages > 1 ? ` • ${nowPage.current + 1}/${nowPage.pages}` : ''}
               </span>
             </div>
-            <div className="tv-list">
+            <div className="tv-list" ref={nowListRef}>
               {nowEvents.length === 0
                 ? <TvEmptyCol msg="No classes in progress" />
                 : nowPage.items.map((ev, i) => (
@@ -276,7 +298,7 @@ export default function TvBoard({ onExit }) {
                 {nextEvents.length}{nextPage.pages > 1 ? ` • ${nextPage.current + 1}/${nextPage.pages}` : ''}
               </span>
             </div>
-            <div className="tv-list">
+            <div className="tv-list" ref={nextListRef}>
               {nextEvents.length === 0
                 ? <TvEmptyCol msg="No more classes today" />
                 : nextPage.items.map((ev, i) => (
