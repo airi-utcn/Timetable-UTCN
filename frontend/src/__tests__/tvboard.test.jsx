@@ -1,6 +1,7 @@
 import React from 'react'
-import { act, render, waitFor, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, waitFor, screen, within } from '@testing-library/react'
 import TvBoard from '../TvBoard'
+import { CANONICAL_BUILDINGS } from '../lib'
 import { vi, beforeEach, afterEach, describe, it, expect } from 'vitest'
 
 const okJson = (data) => Promise.resolve({ ok: true, json: () => Promise.resolve(data) })
@@ -91,6 +92,64 @@ describe('TvBoard with data', () => {
     })
     render(<TvBoard onExit={() => {}} />)
     await waitFor(() => expect(screen.getByText('Mystery')).toBeTruthy())
+  })
+
+  it('reaches and applies the last building using remote keys', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 10, 14))
+    const events = [
+      { title: 'Rectorat class', building: 'Rectorat', start: todayAt(13), end: todayAt(15) },
+      { title: 'AIRI class', building: 'UTCN AIRI', start: todayAt(13), end: todayAt(15) },
+    ]
+    global.fetch = vi.fn(url => okJson(String(url).includes('/events.json') ? events : {}))
+
+    render(<TvBoard onExit={() => {}} />)
+    await screen.findByText('Rectorat class')
+    const trigger = screen.getByRole('button', { name: 'Building All buildings' })
+    expect(document.activeElement).toBe(trigger)
+
+    fireEvent.keyDown(trigger, { keyCode: 13 })
+    const list = screen.getByRole('listbox', { name: 'Building' })
+    expect(document.activeElement).toBe(within(list).getByRole('option', { name: 'All buildings' }))
+
+    for (const building of CANONICAL_BUILDINGS) {
+      fireEvent.keyDown(document.activeElement, { keyCode: 40 })
+      expect(document.activeElement.value).toBe(building)
+    }
+    expect(screen.getByText('Rectorat class')).toBeTruthy()
+
+    fireEvent.keyDown(document.activeElement, { keyCode: 13 })
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+    expect(screen.getByRole('button', { name: 'Building UTCN AIRI' })).toBe(trigger)
+    expect(screen.getByText('AIRI class')).toBeTruthy()
+    expect(screen.queryByText('Rectorat class')).toBeNull()
+  })
+
+  it('opens at the pinned building, supports Back, and accepts a pointer selection', async () => {
+    const previousUrl = window.location.href
+    window.history.replaceState({}, '', '/?tv=1&building=Baritiu%20Electro%20Cluj')
+    try {
+      global.fetch = vi.fn(() => okJson([]))
+      render(<TvBoard onExit={() => {}} />)
+      await screen.findByText('No classes in progress')
+      const trigger = screen.getByRole('button', { name: 'Building Baritiu Electro Cluj' })
+
+      fireEvent.click(trigger)
+      expect(document.activeElement).toBe(screen.getByRole('option', { selected: true }))
+      fireEvent.keyDown(document.activeElement, { key: 'ArrowDown' })
+      fireEvent.keyDown(document.activeElement, { keyCode: 10009 })
+      expect(screen.queryByRole('listbox')).toBeNull()
+      expect(document.activeElement).toBe(trigger)
+      expect(screen.getByRole('button', { name: 'Building Baritiu Electro Cluj' })).toBe(trigger)
+
+      fireEvent.click(trigger)
+      fireEvent.click(screen.getByRole('option', { name: 'All buildings' }))
+      expect(screen.getByRole('button', { name: 'Building All buildings' })).toBe(trigger)
+      expect(screen.queryByRole('listbox')).toBeNull()
+    } finally {
+      window.history.replaceState({}, '', previousUrl)
+    }
   })
 
   it('fits each list independently and keeps rotating after its available height changes', async () => {

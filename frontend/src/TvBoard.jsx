@@ -1,7 +1,8 @@
 import logoLight from './assets/utcn-logo-light.svg'
 import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react'
+import TvBuildingPicker, { remoteKey } from './TvBuildingPicker'
 import {
-  CANONICAL_BUILDINGS, buildingLabel, normalizeBuilding,
+  CANONICAL_BUILDINGS, normalizeBuilding,
   formatHM, localDateStr, addLocalDays, eventStatus, activityType, TYPE_LABELS,
   typeChipClass, groupDisplay, roomDisplay, progressPct,
 } from './lib'
@@ -20,7 +21,8 @@ function cardsThatFit(list) {
 
 function readBuildingParam() {
   try {
-    return new URLSearchParams(window.location.search).get('building') || ''
+    const building = new URLSearchParams(window.location.search).get('building')
+    return CANONICAL_BUILDINGS.includes(building) ? building : ''
   } catch (e) { return '' }
 }
 
@@ -86,6 +88,8 @@ export default function TvBoard({ onExit }) {
   const abortRef = useRef(null)
   const nowListRef = useRef(null)
   const nextListRef = useRef(null)
+  const buildingButtonRef = useRef(null)
+  const exitRef = useRef(null)
 
   // 1-second clock
   useEffect(() => {
@@ -230,9 +234,20 @@ export default function TvBoard({ onExit }) {
     weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
   })
 
+  const handleHeaderKeys = (event) => {
+    const key = remoteKey(event)
+    if (event.target === buildingButtonRef.current && key === 'ArrowRight') {
+      event.preventDefault()
+      exitRef.current.focus()
+    } else if (event.target === exitRef.current && key === 'ArrowLeft') {
+      event.preventDefault()
+      buildingButtonRef.current.focus()
+    }
+  }
+
   return (
     <div className="tv">
-      <header className="tv-header">
+      <header className="tv-header" onKeyDown={handleHeaderKeys}>
         <div className="tv-brand">
           <img className="tv-logo" src={logoLight} alt="UTCN" width="86" height="55" />
           <div>
@@ -240,25 +255,12 @@ export default function TvBoard({ onExit }) {
             <div className="sub">Technical University of Cluj-Napoca</div>
           </div>
         </div>
-        <div className="field tv-building-field">
-          <label htmlFor="tv-building-select">BUILDING</label>
-          <select
-            id="tv-building-select"
-            value={building}
-            onChange={e => setBuilding(e.target.value)}
-            aria-label="Select building"
-          >
-            <option value="">All buildings</option>
-            {CANONICAL_BUILDINGS.map(b => (
-              <option key={b} value={b}>{buildingLabel(b)}</option>
-            ))}
-          </select>
-        </div>
+        <TvBuildingPicker value={building} onChange={setBuilding} buttonRef={buildingButtonRef} />
         <div className="tv-clock">
           <div className="time">{timeStr}<span className="sec">:{secStr}</span></div>
           <div className="date">{dateStr}</div>
         </div>
-        <button className="btn ghost tv-exit" onClick={onExit} title="Exit display mode">✕ Exit</button>
+        <button type="button" className="btn ghost tv-exit" ref={exitRef} onClick={onExit} title="Exit display mode">✕ Exit</button>
       </header>
 
       {error && <div className="alert alert-error"><strong>Connection issue:</strong> {error} — showing last known data.</div>}
