@@ -70,6 +70,10 @@ Open with:
 
 or use the **Display** button in the frontend.
 
+On a TV remote, press **OK** to open **Building**, use **Up** and **Down** to
+move through the list, then press **OK** again to select. For a display that
+always shows the same building, bookmark its direct link below.
+
 TV mode includes:
 
 - forced dark signage theme;
