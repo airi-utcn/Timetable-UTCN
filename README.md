@@ -1,634 +1,116 @@
-# UTCN Timetable Viewer
+# UTCN Timetable
 
-UTCN Timetable Viewer is a Flask + React application for collecting, normalizing, displaying, and administering room-based university timetable data for the **Technical University of Cluj-Napoca (UTCN)**.
+UTCN Timetable brings the Technical University of Cluj-Napoca’s published Outlook room calendars into one searchable schedule. Students can follow their group, staff can check room availability, and campus screens can show what’s on now and what’s next.
 
-The system imports events from Outlook published calendars, parses ICS and HTML calendar sources, normalizes rooms/buildings/activity metadata, and exposes the resulting schedule through a modern web interface, live board, TV signage mode, and admin tools.
+[User and admin guide](GUIDE.md) · [Docker quick start](#docker-quick-start) · [Local development](#local-development) · [VM deployment](deployment/README.md)
 
-## Contents
+## Using the timetable
 
-- [What This Project Does](#what-this-project-does)
-- [Main Features](#main-features)
-- [Architecture](#architecture)
-- [Repository Layout](#repository-layout)
-- [Data Flow](#data-flow)
-- [Requirements](#requirements)
-- [Configuration](#configuration)
-- [Running Locally](#running-locally)
-- [Docker Deployment](#docker-deployment)
-- [Frontend Development](#frontend-development)
-- [Backend API](#backend-api)
-- [Administration](#administration)
-- [Testing](#testing)
-- [Operational Tasks](#operational-tasks)
-- [Troubleshooting](#troubleshooting)
-- [Security Notes](#security-notes)
-- [Contributing](#contributing)
-- [License](#license)
+| View | What you can do |
+| --- | --- |
+| **Schedule** | Switch between Day, Week and Browse. Search by course, professor, room or group. Open an event for its activity type, location and last successful calendar import. |
+| **Groups** | Browse groups by study year for the next 60 days, or enter a group number and choose **View schedule**. Other filters stay in place. |
+| **Live** | Filter by building to see classes in progress, upcoming classes and tomorrow’s schedule. |
+| **Display** | Open a full-screen board with rotating **Now** and **Next** lists for campus TVs. |
 
-## What This Project Does
+### Find and share your classes
 
-The application turns many independent UTCN room calendars into a single searchable timetable system.
+- Select `30223` to include all its subgroups. Enter `30223.1`, `30223/1` or `30223-1` for subgroup 1 alone. Clear the group filter to see classes listed only by study year.
+- Look for color-coded activity labels such as **Lecture**, **Laboratory** and **Seminar**. Room-only bookings appear as **Room reserved**.
+- Star frequently used rooms in the calendar sidebar. Favorites stay in your browser. **Share** creates a link with the selected date, view, filters and calendars.
 
-It is designed to:
+### Check room availability
 
-- collect events from room calendar publishing URLs;
-- support both direct ICS feeds and Outlook HTML calendar fallbacks;
-- preserve real event data instead of using mock frontend data;
-- resolve rooms primarily from calendar metadata, not from fragile title guessing;
-- normalize event title, subject, professor, activity type, year, group, room, and building fields;
-- display schedules for normal desktop use;
-- provide live board and full-screen TV signage modes;
-- support admin workflows for calendar sources, manual imports, event cleanup, and diagnostics;
-- run locally or in Docker.
+Use **Find available rooms** to check the next hour or a custom interval. This does not reserve a room.
 
-## Main Features
+**Verified free** means every enabled calendar for that room was imported successfully within the last two hours, covers the requested dates and shows no conflicting event. Failed, stale or incomplete imports leave availability unknown.
 
-### Schedule UI
+### Set up a campus TV
 
-- Light theme by default, with an optional dark theme.
-- Day, week, and browse modes.
-- Search and filters for subject, professor, room, and group.
-- Calendar legend with enable/disable controls.
-- Clean loading, empty, error, and nearest-day states.
-- Status rendering for finished, ongoing, next, and upcoming events.
-- Ongoing-event progress bars based on real event start/end timestamps.
+Open `/?tv=1` for all buildings or bookmark a building directly, for example `/?tv=1&building=AIRI`. On a TV remote, press **OK** to open the building list, move with **↑** and **↓**, then press **OK** to select.
 
-### Live Board
+## Docker quick start
 
-- Displays classes currently in progress, upcoming classes, and tomorrow's classes.
-- Building filtering.
-- Rotating sections for live-board use.
-- Auto-refresh for schedule data.
+From the repository root, copy the example configuration if you don’t already have a `.env` file.
 
-### TV / Campus Display Mode
-
-Open with:
-
-```text
-/?tv=1
+```sh
+cp -n .env.example .env
 ```
 
-or use the **Display** button in the frontend.
+Set both values in `.env` before starting Docker Compose.
 
-On a TV remote, press **OK** to open **Building**, use **Up** and **Down** to
-move through the list, then press **OK** again to select. For a display that
-always shows the same building, bookmark its direct link below.
+| Variable | Value |
+| --- | --- |
+| `ADMIN_PASSWORD` | A unique password of at least 12 characters for the default `admin` account |
+| `FLASK_SECRET` | A random session secret of at least 32 characters. Generate one with `openssl rand -hex 32`. |
 
-TV mode includes:
-
-- forced dark signage theme;
-- large UTCN-branded clock and date;
-- NOW and NEXT sections;
-- room readouts optimized for distance viewing;
-- status labels and live progress bars;
-- free-room indicator when room metadata is available;
-- adaptive pagination for wide displays and narrower stacked screens;
-- optional building pinning:
-
-```text
-/?tv=1&building=Baritiu%20Electro%20Cluj
-```
-
-### Data Extraction and Parsing
-
-- ICS fetching with retries, timeouts, and recurrence expansion.
-- Outlook HTML fallback extraction where direct ICS data is unavailable.
-- Europe/Bucharest local-date handling.
-- Structured title parsing for common UTCN timetable title formats.
-- Room/building normalization from room calendar metadata and aliases.
-- Diagnostics for calendar coverage and parser behavior.
-
-### Admin Tools
-
-- Admin authentication with configurable credentials.
-- Calendar source management.
-- Manual import/refresh tools.
-- Event cleanup utilities.
-- Calendar diagnostics and import status views.
-
-## Architecture
-
-The application has three main layers:
-
-```text
-Outlook published calendars
-        |
-        v
-Python import/parsing tools
-        |
-        v
-JSON schedule files + SQLite metadata
-        |
-        v
-Flask API
-        |
-        v
-React frontend / legacy Flask templates / admin views
-```
-
-### Backend
-
-The backend is a Flask application in [app.py](app.py). It serves:
-
-- JSON APIs for events, calendars, departures, and status data;
-- admin pages and actions;
-- legacy server-rendered timetable pages;
-- the built React frontend.
-
-SQLite is used for calendar metadata and admin-managed event data. Parsed timetable output is stored in JSON files that are read and cached by the Flask app.
-
-### Frontend
-
-The React app lives in [frontend/src](frontend/src). It is built with Vite and includes:
-
-- [frontend/src/App.jsx](frontend/src/App.jsx): top-level app shell, navigation, theme toggle, TV mode routing;
-- [frontend/src/Schedule.jsx](frontend/src/Schedule.jsx): schedule search/filter views;
-- [frontend/src/Departures.jsx](frontend/src/Departures.jsx): live board view;
-- [frontend/src/TvBoard.jsx](frontend/src/TvBoard.jsx): full-screen display mode;
-- [frontend/src/lib.js](frontend/src/lib.js): shared pure helpers for date/status/building/activity parsing;
-- [frontend/src/styles.css](frontend/src/styles.css): shared theme and UI system.
-
-## Repository Layout
-
-```text
-.
-├── app.py                         # Main Flask application
-├── timetable.py                   # Calendar/event parsing helpers
-├── Dockerfile                     # Production image for app + built frontend
-├── docker-compose.yml             # Main Docker Compose stack
-├── docker-compose.local.yml       # Local Compose overrides
-├── deploy.sh                      # Deployment helper script
-├── requirements.txt               # Python dependencies
-├── frontend/
-│   ├── index.html                 # Vite HTML entry
-│   ├── package.json               # Frontend scripts/dependencies
-│   ├── vite.config.js             # Vite config and dev proxy
-│   └── src/                       # React source and tests
-├── templates/                     # Server-rendered Flask templates
-├── static/                        # Static Flask assets
-├── config/
-│   ├── Rooms_PUBLISHER_HTML-ICS(in).csv
-│   ├── building_aliases.json
-│   └── room_aliases.json
-├── tools/                         # Import, parsing, audit, and maintenance scripts
-├── tests/                         # Backend tests
-├── docker/                        # Worker Docker files
-└── README.md
-```
-
-## Data Flow
-
-### 1. Calendar Inventory
-
-Room calendars are defined in CSV files such as:
-
-```text
-config/Rooms_PUBLISHER_HTML-ICS(in).csv
-```
-
-Each row typically contains:
-
-- room/calendar display name;
-- calendar email or identifier;
-- canonical building;
-- enabled flag;
-- published HTML URL;
-- published ICS URL.
-
-### 2. Import
-
-Import tools read the room calendar inventory and fetch events from the published URLs. Important scripts include:
-
-- [tools/ics_fetch.py](tools/ics_fetch.py): direct ICS fetch and recurrence expansion;
-- [tools/extract_published_events.py](tools/extract_published_events.py): extraction from published calendar sources;
-- [tools/run_full_extraction.py](tools/run_full_extraction.py): full extraction workflow;
-- [tools/build_schedule_by_room.py](tools/build_schedule_by_room.py): builds room-oriented schedule output;
-- [tools/import_rooms_to_db.py](tools/import_rooms_to_db.py): imports room metadata into SQLite.
-
-### 3. Normalization
-
-The parser layer attempts to produce stable structured event fields:
-
-- `display_title`
-- `subject`
-- `activity_type`
-- `professor`
-- `year`
-- `group`
-- `room`
-- `building`
-- `start`
-- `end`
-- `source`
-
-The frontend consumes these structured fields when available and falls back carefully when older data is missing some fields.
-
-### 4. Serving
-
-The Flask app exposes parsed data through endpoints such as:
-
-- `/events.json`
-- `/departures.json`
-- `/calendars.json`
-- `/generate_status`
-
-The Vite dev server proxies these endpoints to Flask during frontend development.
-
-## Requirements
-
-### For Docker Usage
-
-- Docker
-- Docker Compose
-- Git
-
-### For Local Development
-
-- Python 3.11.5 or newer (Python 3.12 matches CI and the production image)
-- Node.js 22.12 or newer (or Node.js 20.19+)
-- npm
-- Playwright browser dependencies, if running HTML calendar extraction locally
-- Git
-
-## Security and scalability review
-
-See [REVIEW.md](REVIEW.md) for the implemented security/performance fixes, verification results, deployment changes, and prioritized scaling work. Production startup requires an explicit strong `ADMIN_PASSWORD` and `FLASK_SECRET`. Build the frontend before using the admin panel; its JavaScript is now served locally. For HTTPS deployments, set `SESSION_COOKIE_SECURE=1`.
-
-## Configuration
-
-Create a `.env` file in the repository root. If an example file exists, copy it first:
-
-```bash
-cp .env.example .env
-```
-
-Common environment variables:
-
-```text
-ADMIN_USERNAME=admin
-ADMIN_PASSWORD=
-FLASK_SECRET=
-PORT=5000
-PLAYWRIGHT_USERNAME=
-PLAYWRIGHT_PASSWORD=
-```
-
-Important notes:
-
-- Fill in both blank security values before starting production; `./deploy.sh` can generate them.
-- Change `ADMIN_PASSWORD` before any shared or production deployment.
-- Set `FLASK_SECRET` to a long random string for persistent, secure sessions.
-- `PORT` defaults to `5000`.
-- Playwright credentials are only needed if protected calendar sources require login.
-
-## Running Locally
-
-### Backend
-
-Install Python dependencies:
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.lock
-```
-
-Start Flask:
-
-```bash
-python3 app.py
-```
-
-The backend defaults to:
-
-```text
-http://127.0.0.1:5000
-```
-
-### Frontend
-
-In a second terminal:
-
-```bash
-cd frontend
-npm ci
-npm run dev -- --host 127.0.0.1
-```
-
-The frontend dev server usually runs at:
-
-```text
-http://127.0.0.1:5173/
-```
-
-During development, Vite proxies backend API calls to Flask.
-
-## Docker Deployment
-
-The simplest deployment path is:
-
-```bash
-./deploy.sh
-```
-
-The deployment script is intended to:
-
-1. stop existing containers;
-2. build images;
-3. start the stack;
-4. wait for the app to become healthy;
-5. run an admin-login smoke test.
-
-You can also use Docker Compose directly:
-
-```bash
+```sh
 docker compose up --build -d
+docker compose logs -f timetable
 ```
 
-Inspect logs:
+Open the [timetable](http://127.0.0.1:5000/) or sign in to [Admin](http://127.0.0.1:5000/admin). If port 5000 is busy, set `HOST_PORT` in `.env` and use that port in both links.
 
-```bash
-docker compose logs -f
+On startup, the container loads the room inventory from `config/Rooms_PUBLISHER_HTML-ICS(in).csv` and starts importing enabled calendars. The [health check](http://127.0.0.1:5000/health) can pass while the first import is still running. Check **Admin** for progress and per-calendar errors.
+
+Press **Ctrl+C** to leave the logs. Run `docker compose down` to stop the stack and keep its named volumes.
+
+## Local development
+
+Use Python 3.12 and Node.js 22.12+ with npm. Configure `.env` as above. From the repository root, install the dependencies, build the public and admin interfaces, and load the room inventory.
+
+```sh
+python3.12 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements.lock pytest
+python -m playwright install chromium
+
+(cd frontend && npm ci && npm run build)
+python tools/init_db.py
+python tools/populate_calendars_from_csv.py
+python app.py
 ```
 
-Stop the stack:
+Flask serves the built app at [127.0.0.1:5000](http://127.0.0.1:5000/). The first request starts background imports. To work offline with existing data, start Flask with `DISABLE_BACKGROUND_TASKS=1 python app.py`.
 
-```bash
-docker compose down
-```
+For live frontend updates, run Vite in a second terminal from the repository root.
 
-## Automatic deployment to the UTCN VM
-
-The repository includes GitHub Actions verification and image publication after a PR is merged into `main`. A VM-local systemd timer can pull the tested GHCR image and update the existing container with health checks and automatic image rollback. GitHub never needs SSH/VPN access or VM credentials.
-
-See [deployment/README.md](deployment/README.md) for the one-time setup, GitHub package access, existing-volume preservation, and the 16 GB RAM VM profile. These files do not activate deployment on the VM by themselves.
-
-## Frontend Development
-
-Frontend scripts:
-
-```bash
+```sh
 cd frontend
-npm test -- --run
-npm run build
 npm run dev -- --host 127.0.0.1
 ```
 
-Development expectations:
+Open [127.0.0.1:5173](http://127.0.0.1:5173/) for the public UI. Vite proxies schedule requests to Flask. Use Flask directly for `/admin` and rebuild after admin UI changes. If you change Flask’s `PORT`, set `VITE_BACKEND_URL` to the matching backend URL when starting Vite.
 
-- Schedule and TV views must use real backend data.
-- Do not add mock timetable data to production UI paths.
-- Keep schedule rows and TV cards as module-scope memoized components to avoid remount flicker.
-- The TV clock may update every second.
-- Event cards/lists should not remount or reanimate every second.
-- Prefer pure helpers in `frontend/src/lib.js` for shared time/status/display logic.
-- Keep the light theme as the default normal-use theme.
-- Keep TV mode signage-friendly and forced dark.
+### Tests and production build
 
-## Backend API
+Run these checks from the repository root with the virtual environment active.
 
-### `GET /events.json`
-
-Returns timetable events.
-
-Common query parameters:
-
-```text
-from=YYYY-MM-DD
-to=YYYY-MM-DD
-subject=...
-professor=...
-room=...
-group=...
+```sh
+python -m pytest -q
+(cd frontend && TZ=Europe/Bucharest npm test -- --run)
+(cd frontend && npm run build)
 ```
 
-Example:
+## Calendar imports and administration
 
-```bash
-curl "http://127.0.0.1:5000/events.json?from=2026-06-11&to=2026-06-12"
-```
+In [Admin](http://127.0.0.1:5000/admin), add a published calendar, upload a room inventory CSV, or choose **Import all**. If an import fails, inspect the calendar’s last successful check and use **Retry failed calendars**. The previous events may still appear in the timetable.
 
-### `GET /departures.json`
+| Component | Responsibility |
+| --- | --- |
+| [Importer](tools/run_full_extraction.py) | Fetches ICS feeds, expands recurring events and uses Playwright for Outlook HTML fallback. |
+| [Schedule builder](tools/build_schedule_by_room.py) | Combines per-calendar snapshots with room metadata and [parsed titles](tools/title_parser.py) in `playwright_captures/schedule_by_room.json`. |
+| [Flask](app.py) | Stores calendar settings and manual events in `data/app.db`. Serves the UI and JSON endpoints such as `/events.json?group=30223`. |
+| [React](frontend/src) | Renders the timetable, room finder, live board, TV display and admin workspace. |
 
-Returns live-board style event data when available. The frontend can fall back to `/events.json` for today/tomorrow data.
+For examples of how to publish classes and room bookings, see [event titles and room reservations](GUIDE.md#event-titles-and-room-reservations).
 
-### `GET /calendars.json`
+## Deployment
 
-Returns calendar metadata used for colors, room names, building filters, and free-room calculations.
+Keep `.env` private and set `SESSION_COOKIE_SECURE=1` when serving over HTTPS. To retain an admin-uploaded inventory across container restarts, set `KEEP_VOLUME_CSV=1`. Otherwise the container restores the CSV shipped with the image when the files differ.
 
-### Generation and Admin Endpoints
-
-The application includes admin and generation endpoints for manual imports, status checks, cleanup, and diagnostics. These routes are protected where appropriate and should be used through the admin interface unless you are maintaining the backend.
-
-## Administration
-
-The admin panel is available at:
-
-```text
-http://127.0.0.1:5000/admin
-```
-
-Admin capabilities include:
-
-- viewing configured calendar sources;
-- adding or editing calendar sources;
-- enabling or disabling calendars;
-- triggering data generation/import flows;
-- inspecting generation status;
-- managing manually added events;
-- running cleanup tasks.
-
-Use strong credentials in `.env` for any non-local deployment.
-
-## Testing
-
-### Backend Tests
-
-Run from the repository root:
-
-```bash
-python -m pytest
-```
-
-Important test areas:
-
-- title parsing;
-- room resolution;
-- calendar inclusion;
-- cleanup behavior;
-- ICS fetching behavior.
-
-### Frontend Tests
-
-Run from the frontend directory:
-
-```bash
-cd frontend
-npm test -- --run
-```
-
-### Production Frontend Build
-
-```bash
-cd frontend
-npm run build
-```
-
-### Manual Smoke Test
-
-After starting backend and frontend:
-
-1. Open `http://127.0.0.1:5173/`.
-2. Verify the Schedule view loads real rows from `/events.json`.
-3. Try search and filters.
-4. Switch to Live.
-5. Open TV mode with `?tv=1`.
-6. Confirm no visible overlap, clipping, or card flicker.
-7. Confirm `/admin` login works with configured credentials.
-
-## Operational Tasks
-
-### Import Room Metadata
-
-```bash
-python3 tools/import_rooms_to_db.py
-```
-
-### Run Full Extraction
-
-```bash
-python3 tools/run_full_extraction.py
-```
-
-### Audit Calendar Coverage
-
-```bash
-python3 tools/audit_calendars.py
-```
-
-### Force Refresh
-
-```bash
-python3 tools/force_refresh_all.py
-```
-
-### Build Schedule by Room
-
-```bash
-python3 tools/build_schedule_by_room.py
-```
-
-Script names may evolve, so check `tools/` for the latest maintenance entry points.
-
-## Troubleshooting
-
-### Frontend Shows No Events
-
-Check:
-
-- Flask is running on the expected port.
-- `/events.json?from=YYYY-MM-DD&to=YYYY-MM-DD` returns an array.
-- Vite proxy is active when using the dev server.
-- Calendar sources are enabled.
-- Parsed schedule JSON files exist and are readable by Flask.
-
-### TV Mode Looks Empty
-
-Check:
-
-- Today's date has events in the parsed data.
-- The selected `building` query parameter matches a canonical building.
-- `/calendars.json` includes room metadata if free-room data is expected.
-
-### Admin Login Fails
-
-Check:
-
-- `ADMIN_USERNAME` and `ADMIN_PASSWORD` in `.env`.
-- Container environment variables if running Docker.
-- Browser cookies/session state.
-- Flask logs for CSRF or authentication errors.
-
-### Calendar Fetching Fails
-
-Check:
-
-- Published calendar URLs are still valid.
-- Network access from the runtime environment.
-- Outlook rate limiting or authentication requirements.
-- Playwright installation if HTML fallback is required.
-
-### Rooms Are Incorrect or Missing
-
-Check:
-
-- Calendar source metadata in the CSV/config files.
-- `room_aliases.json`.
-- `building_aliases.json`.
-- Parser warnings in generated data.
-- Room-resolution tests in `tests/test_room_resolution.py`.
-
-## Security Notes
-
-- Do not deploy with default admin credentials.
-- Keep `.env` out of version control.
-- Treat published calendar URLs as sensitive operational data.
-- Use HTTPS in production behind a reverse proxy.
-- Rotate credentials if a calendar or admin credential is exposed.
-- Review admin endpoints before exposing the app beyond a trusted network.
-
-## Contributing
-
-Recommended workflow:
-
-1. Create a branch from `main`.
-2. Make focused changes.
-3. Run relevant tests.
-4. Run the frontend production build for UI changes.
-5. Include screenshots or a short verification note for visual changes.
-6. Open a pull request with a clear description.
-
-Useful commands before submitting:
-
-```bash
-pytest
-cd frontend
-npm test -- --run
-npm run build
-```
-
-Areas where contributions are especially useful:
-
-- parser edge cases;
-- room/building normalization;
-- diagnostics and audit tooling;
-- frontend accessibility;
-- signage-mode layout testing;
-- documentation and deployment notes.
+[GitHub Actions](.github/workflows/ci-and-publish.yml) tests changes and publishes a smoke-tested image to GitHub Container Registry after eligible pull requests merge into `main`. See the [VM deployment guide](deployment/README.md) for timer setup, volume preservation and rollback.
 
 ## License
 
-This project is licensed under the [MIT License](LICENSE).
-
-### Calendar diagnostics and personal timetable
-
-The admin panel records each calendar's latest check, last successful import,
-event count and a URL-redacted failure reason. Search/filter the list and use
-**Retry failed calendars** to refresh only enabled calendars whose latest result
-failed. Import progress counts the current run; stored snapshots are shown
-separately. Per-calendar status starts populating on the next import after upgrade.
-
-On the timetable, use the star beside a calendar to save it as a favorite in
-this browser, and **Show favorite rooms** to select saved favorites. Calendar
-selections also survive reloads. **Share this timetable** produces a link with
-filters, an absolute week and calendar selection; the selection lives in the URL
-fragment to avoid server request-line limits. Click or keyboard-activate an event
-for full details and its source's last successful import.
-
-**Find available rooms** checks an explicit interval or the next hour. A room is
-only classified as free when all its enabled calendar sources have a successful
-import within two hours, verified coverage of the requested dates and no
-overlapping events. Failed, unchecked, stale and partial browser-only imports
-have unknown availability. Rooms without building/room metadata are excluded.
-Availability is unavailable while a full import is running or the schedule cannot
-be read. Results describe published calendars and do not reserve rooms.
+This project is distributed under a [proprietary license](LICENSE).
