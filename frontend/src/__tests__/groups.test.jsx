@@ -40,6 +40,8 @@ it('decodes supported numbers, keeping the published year on each class', () => 
   expect(groupDisplay({ year: '3', group: '30229' })).toBe('Year 3 • 30229')
   expect(matchesGroup('302210', '30221')).toBe(false)
   expect(matchesGroup('30221/2', '30221')).toBe(true)
+  expect(matchesGroup('30221/2', '30221-2')).toBe(true)
+  expect(matchesGroup('30221/2', '30221.1')).toBe(false)
   expect(matchesGroup('30221', '2')).toBe(false)
 })
 
@@ -58,6 +60,20 @@ it('browses by year and applies an exact group including its subgroups', async (
   expect(JSON.parse(localStorage.getItem('utcn-schedule-context')).filters.group).toBe('30221')
   fireEvent.click(screen.getByRole('button', { name: 'group: 30221 · Year 2' }))
   expect(screen.getByRole('button', { name: /10:00.*Physics/ })).toBeTruthy()
+})
+
+it('keeps a typed subgroup exact when filtering and sharing the schedule', async () => {
+  render(<App />)
+  fireEvent.click(screen.getByRole('button', { name: 'Groups' }))
+  fireEvent.change(screen.getByLabelText('Group number'), { target: { value: '30221/1' } })
+  await screen.findByRole('button', { name: 'Group 30221.1, Year 2' })
+  fireEvent.click(screen.getByRole('button', { name: 'View schedule' }))
+  await screen.findByRole('button', { name: /10:00.*Databases/ })
+  expect(screen.queryByRole('button', { name: /10:00.*Algorithms/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: /10:00.*Physics/ })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Share' }))
+  const link = new URL(screen.getByLabelText('Share timetable link').value)
+  expect(link.searchParams.get('group')).toBe('30221.1')
 })
 
 it('previews the year even for a group without upcoming classes', async () => {
@@ -105,7 +121,8 @@ it.each([
   ['Sala 30223', ''],
   ['Anul III grupa 30223', 'Year 3 • 30223'],
   ['2nd year/group 30223', 'Year 2 • 30223'],
-  ['Grupă 30223.2', 'Year 2 • 30223'],
+  ['Grupă 30223.2', 'Year 2 • 30223.2'],
+  ['Open Day (workshop) – 2026 – Ana Pop', ''],
   ['Academic year 2026/2027', '']
 ])('uses the same rules in fallback class labels for %s', (title, expected) => {
   expect(groupDisplay({ title })).toBe(expected)
@@ -153,13 +170,13 @@ it('distinguishes an empty schedule from a failed group lookup', async () => {
   fireEvent.change(screen.getByLabelText('Group number'), { target: { value: ' 30223/1 ' } })
   expect(screen.getByText('Year 2')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'View schedule' }))
-  await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.includes('group=30223'))).toBe(true))
+  await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.includes('group=30223.1'))).toBe(true))
 })
 
 it('shows unknown years without guessing and respects published years across duplicates', async () => {
   const data = [
-    { group: '30229' }, { group: '30229', year: '3' },
-    { group: '30229/2' }, { group: '3011a', year: '1' },
+    { group: '30229', year: '2', year_inferred: true }, { group: '30229', year: '3' },
+    { group: '30229/2', year: '2', year_inferred: true }, { group: '3011a', year: '1' },
     { group: '99999' }, { group: '1987' }, { year: '2' }
   ]
   vi.stubGlobal('fetch', vi.fn(async (url) => ({

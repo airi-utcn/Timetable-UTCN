@@ -41,10 +41,12 @@ from dateutil import parser as dtparser
 import sys
 
 if __package__:
+    from .event_parser import resolve_group
     from .subject_parser import get_parser, parse_title, get_mappings
     from .title_parser import calendar_title_fields, parse_calendar_title
     from .room_csv import room_from_sala_name
 else:  # Running python tools/build_schedule_by_room.py directly
+    from event_parser import resolve_group
     from subject_parser import get_parser, parse_title, get_mappings
     from title_parser import calendar_title_fields, parse_calendar_title
     from room_csv import room_from_sala_name
@@ -360,9 +362,13 @@ def load_events(path: str):
             'start': start, 
             'end': end, 
             'title': title, 
+            'raw_title': item.get('raw_title'),
             'location': location, 
             'raw': item.get('raw'), 
             'organizer': item.get('organizer'),
+            'year': item.get('year'),
+            'group': item.get('group'),
+            'year_inferred': item.get('year_inferred', False),
             'professor': prof,
             'source': item.get('source'),
             'color': item.get('color')
@@ -394,8 +400,13 @@ def build_schedule(events, calendar_map=None):
         source = ev.get('source') if isinstance(ev, dict) else None
 
         # ── structured parse (canonical format) with legacy fallback ──
-        structured = parse_calendar_title(ev, calendar_map.get(source))
+        calendar = calendar_map.get(source) or {}
+        structured = parse_calendar_title(ev, calendar)
         fields = calendar_title_fields(structured)
+        group_fields = {} if structured.reservation else resolve_group(
+            structured.raw_title, calendar.get('name'), ev.get('year'), ev.get('group'),
+            year_inferred=ev.get('year_inferred', False),
+        )
         subj, room_legacy, legacy_display, legacy_professor = guess_subject_and_room(title, location)
         if structured.warnings:
             parse_warning_count += 1
@@ -414,11 +425,12 @@ def build_schedule(events, calendar_map=None):
             'start': st,
             'end': end,
             'title': fields.get('display_title') or legacy_display or title,
-            'raw_title': title,
+            'raw_title': structured.raw_title,
             'subject': fields.get('subject') or subj,
             'activity_type': structured.activity_type or None,
-            'year': structured.study_year or None,
-            'group': structured.group or None,
+            'year': group_fields.get('year') or None,
+            'group': group_fields.get('group') or None,
+            'year_inferred': group_fields.get('year_inferred', False),
             'location': location,
             'building': building,
             'professor': None if structured.reservation else prof or None,
@@ -470,6 +482,7 @@ def save_outputs(schedule, out_dir: pathlib.Path):
                     'activity_type': e.get('activity_type'),
                     'year': e.get('year'),
                     'group': e.get('group'),
+                    'year_inferred': e.get('year_inferred', False),
                     'location': e['location'],
                     'building': e.get('building'),
                     'professor': e.get('professor'),

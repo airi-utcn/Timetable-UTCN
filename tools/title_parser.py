@@ -76,7 +76,8 @@ _TITLE_SEPARATOR_RE = re.compile(r'\s*[–—]\s*|\s+-\s+')
 # Allow short letter labels and numbered groups without treating the word
 # after "group" in ordinary prose (e.g. "group project") as a code.
 _GROUP_LABEL = r'(?:grup[aăei]?|gr\.|group)(?=\d|[\s:-])\s*[:\-]?\s*'
-_GROUP_VALUE = r'([a-z]*\d[a-z0-9]*|[a-z]{1,3})\b'
+_SUBGROUP = r'(?:[./-][1-9])?'
+_GROUP_VALUE = r'(\d{4,6}' + _SUBGROUP + r'|[a-z]*\d[a-z0-9]*|[a-z]{1,3})\b(?![./-]\d)'
 _GROUP_RE = re.compile(r'\b' + _GROUP_LABEL + _GROUP_VALUE, re.I)
 _YEAR_GROUP_RE = re.compile(
     r'\b(?:[1-6]\s*(?:st|nd|rd|th)?\s*year|an(?:ul)?\s*(?:[1-6]|i{1,3}v?|vi?))\s*/\s*'
@@ -87,12 +88,32 @@ _NON_GROUP_RE = re.compile(
 # CTI examples: 302 | 2 | 3 and 302 | 2 | 10. Other prefixes in the
 # imported room calendars use a two-digit prefix (e.g. 23 | 4 | 11).
 _GROUP_CODE = r'(?:30[1-4]|314|2[0-4]|38)([1-4])[1-9][0-9]?'
-_BARE_GROUP_RE = re.compile(r'\b(' + _GROUP_CODE + r')(?=\b|_)')
+_BARE_GROUP_RE = re.compile(r'\b(' + _GROUP_CODE + _SUBGROUP + r')(?=\b|_)(?![./-]\d)')
+_OTHER_NUMERIC_GROUP_RE = re.compile(r'\b(\d{5,6}' + _SUBGROUP + r')\b(?![./-]\d)')
+_SUBGROUP_RE = re.compile(r'(\d{4,6})[./-]([1-9])')
+_CALENDAR_YEAR_RE = re.compile(r'(?:19|20)\d{2}')
+
+
+def normalize_group_code(group: str) -> str:
+    code = str(group or '').strip().upper()
+    subgroup = _SUBGROUP_RE.fullmatch(code)
+    return f'{subgroup[1]}.{subgroup[2]}' if subgroup else code
+
+
+def base_group_code(group: str) -> str:
+    code = normalize_group_code(group)
+    subgroup = _SUBGROUP_RE.fullmatch(code)
+    return subgroup[1] if subgroup else code
+
+
+def matches_group(group: str, query: str) -> bool:
+    code = normalize_group_code(query)
+    return code in (normalize_group_code(group), base_group_code(group))
 
 
 def infer_group_year(group: str) -> str:
     """Only decode known formats. A subgroup suffix does not change the year."""
-    match = re.fullmatch(_GROUP_CODE + r'(?:[./-][1-9])?', str(group or '').strip())
+    match = re.fullmatch(_GROUP_CODE, base_group_code(group))
     return match.group(1) if match else ''
 
 
@@ -108,16 +129,15 @@ def extract_year_group(text: str) -> tuple[str, str]:
     year = _ORDINAL_YEAR_RE.search(text) or _YEAR_N_RE.search(text) or _AN_RE.search(text)
     group = _YEAR_GROUP_RE.search(text) or _GROUP_RE.search(text)
     if not group:
-        # A 20xx number can be a date. Require academic context next to it.
+        # A bare calendar year is ambiguous. A labelled group or a subgroup
+        # suffix can identify the same four digits as a real group code.
         for candidate in _BARE_GROUP_RE.finditer(text):
-            if (not re.fullmatch(r'20\d\d', candidate[1]) or year or
-                    re.search(r'\b(?:lab|laborator|laboratory|seminar|curs|lecture)\b[\s)-]*$',
-                              text[:candidate.start()], re.I)):
+            if not _CALENDAR_YEAR_RE.fullmatch(candidate[1]):
                 group = candidate
                 break
     if not group and activity:
         # Preserve numeric labels from other faculties following an activity.
-        group = re.search(r'\b(\d{5,6})\b', text[activity.end():])
+        group = _OTHER_NUMERIC_GROUP_RE.search(text[activity.end():])
     return (_normalize_year(year[1]) if year else '', group[1] if group else '')
 
 # professor name heuristics: "R. Slavescu", "A. D. Popescu", "Rodica Potolea"
@@ -219,12 +239,13 @@ def _delimited_details(rest: str) -> tuple[str, str, str] | None:
     if year not in _ROMAN_YEARS.values():
         # A group alone can occupy the middle field. Only infer its year
         # after checking the event's published metadata.
-        if not infer_group_year(parts[0]):
+        code = parts[0].strip()
+        if _CALENDAR_YEAR_RE.fullmatch(code) or not infer_group_year(code):
             return None
-        year, group = '', parts[0]
+        return '', code, parts[1].strip()
     elif not slash:
         return year, '', parts[1].strip()
-    code = re.fullmatch(r'(?:' + _GROUP_LABEL + r')?([a-z0-9]+)(?:[./-][1-9])?', group.strip(), re.I)
+    code = re.fullmatch(r'(?:' + _GROUP_LABEL + r')?' + _GROUP_VALUE, group.strip(), re.I)
     return (year, code[1], parts[1].strip()) if code else None
 
 
@@ -308,8 +329,7 @@ def _parse(title: str) -> ParsedTitle:
     clean = _AN_RE.sub(' ', clean)
     clean = _GROUP_RE.sub(' ', clean)
     if result.group:
-        clean = re.sub(r'\b' + re.escape(result.group) + r'\b', ' ', clean)
-        clean = re.sub(r'^\s*[./-]\s*\d\b', ' ', clean)
+        clean = re.sub(r'\b' + re.escape(result.group) + r'\b', ' ', clean, flags=re.I)
     clean = re.sub(r'[,/]+', ' ', clean)
     clean = re.sub(r'\s*[-–—]\s*', ' ', clean)
     clean = re.sub(r'\s+', ' ', clean).strip()

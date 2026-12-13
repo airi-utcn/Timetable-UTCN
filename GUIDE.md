@@ -24,7 +24,7 @@ The public timetable has three views.
 
 The [UTCN CTI timetable](https://cs.utcluj.ro/old/finalizare-studii/csd/pics/orar_sem2/Orar%20sem%201%20CTI%202018-2019_11.10.2018_.pdf#page=4) lists both `30223` and `302210` in Year 2. For these codes, the first three digits identify the series of codes, the fourth digit gives the year and the remaining digits give the group number. Other faculties use different formats. The app keeps the year stated on a class and infers missing years only for recognized formats.
 
-The filter includes subgroups such as `30223.1` and `30223/2`. Classes labeled only with a year are excluded because they may belong to another program. Remove the group filter to see those classes.
+A parent group such as `30223` includes its subgroups. Enter a complete subgroup such as `30223.1`, `30223/1` or `30223-1` to see only that subgroup. Classes labeled only with a year are excluded because they may belong to another program. Remove the group filter to see those classes.
 
 ### Main behaviors and controls
 
@@ -171,7 +171,7 @@ Below are the most important HTTP endpoints, their parameters, behavior and note
       - `subject` — substring filter applied to title/subject/display_title.
       - `professor` — substring filter for professor name.
       - `room` — substring filter for room/building tokens.
-      - `group` — exact group code, including its subgroups. For example, `group=30221` excludes `302210`.
+      - `group` — exact group code, including its subgroups. For example, `group=30221` excludes `302210`. A full subgroup code selects only that subgroup and accepts `.`, `/` or `-` as its separator.
    - Important behavior:
       - The server will call `ensure_schedule()` which attempts to (re)build `playwright_captures/schedule_by_room.json` if needed. `ensure_schedule()` builds a ±60-day window by default.
       - Date filtering is only applied when `from` or `to` query parameters are explicitly provided. If neither is present the endpoint returns all schedule events (letting the frontend pick a slice). This prevents accidental empty responses when the scheduled semester is outside today's window.

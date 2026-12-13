@@ -9,10 +9,10 @@ from tools.title_parser import infer_group_year, parse_structured
 @pytest.mark.parametrize('title, group, year', [
     ('30223', '30223', '2'),
     ('Algorithms (lab) 302210 R. Pop', '302210', '2'),
-    ('AI (laboratory) 30432.1', '30432', '3'),
-    ('Grupă 30241-2', '30241', '4'),
-    ('Gr. 30311/2', '30311', '1'),
-    ('DASF - Lab 2031/1', '2031', '3'),
+    ('AI (laboratory) 30432.1', '30432.1', '3'),
+    ('Grupă 30241-2', '30241-2', '4'),
+    ('Gr. 30311/2', '30311/2', '1'),
+    ('DASF - Lab 2031/1', '2031/1', '3'),
     ('Group 23411', '23411', '4'),
     ('Programare (laborator) anul III grupa 30229', '30229', '3'),
     ('Algorithms (laboratory) 1st year/30223', '30223', '1'),
@@ -75,7 +75,7 @@ def test_entire_supported_number_space():
                 for suffix in suffixes:
                     assert infer_group_year(code + suffix) == year, code + suffix
                 parsed = parse_structured(f'Maths (lab) grupa {code}.1 A. Pop')
-                assert (parsed.group, parsed.study_year, parsed.professor_name) == (code, year, 'A. Pop')
+                assert (parsed.group, parsed.study_year, parsed.professor_name) == (code + '.1', year, 'A. Pop')
 
 
 @pytest.mark.parametrize('code', [
@@ -91,7 +91,7 @@ def test_unrecognized_or_incomplete_numbers(code):
     ('Maths (lab) 2nd year/group 30223', ('30223', '2')),
     ('Maths (lab) anul II / grupa 30223', ('30223', '2')),
     ('Maths (lab) 99999', ('99999', '')),
-    ('Maths (lab) 3rd year/30223.1 A. Pop [Online]', ('30223', '3')),
+    ('Maths (lab) 3rd year/30223.1 A. Pop [Online]', ('30223.1', '3')),
     ('Anul IV – GRUPĂ: 30223', ('30223', '4')),
     ('Group A', ('A', '')),
     ('Group project', ('', '')),
@@ -100,9 +100,13 @@ def test_unrecognized_or_incomplete_numbers(code):
     ('Lab (lecture) 3rd year 2026-10-21', ('', '3')),
     ('Lab (lecture) 2026/2027', ('', '')),
     ('Lab (lecture) 2026/2027 grupa 2021', ('2021', '2')),
-    ('Lab 2031/1', ('2031', '3')),
-    ('Lab 2031-2', ('2031', '3')),
-    ('Lab 2021.1', ('2021', '2')),
+    ('Lab 2031/1', ('2031/1', '3')),
+    ('Lab 2031-2', ('2031-2', '3')),
+    ('Lab 2021.1', ('2021.1', '2')),
+    ('Open Day (workshop) – 2026 – Ana Pop', ('', '')),
+    ('Open Day (lecture) – 2026 – Ana Pop', ('', '')),
+    ('Open Day (workshop) 2026', ('', '')),
+    ('Databases (lab) – II/2026 – Ana Pop', ('2026', '2')),
     ('Academic year 2026/2027', ('', '')),
     ('Year 3 A. Pop', ('', '3')),
 ])
@@ -129,7 +133,7 @@ def test_cached_data_and_new_imports_agree():
     events = app._build_normalized_schedule_events(
         {'40': {day: entries}}, {'cal': {'name': 'Grupa 30223'}})[day]
     assert [(e['group'], e['year']) for e in events] == [
-        ('30223', '2'), ('30223', '2'), ('30223', '3'), ('30223', '3'), ('', ''), ('2021', '2')
+        ('30223', '2'), ('30223', '2'), ('30223', '3'), ('30223', '3'), ('', ''), ('2021/1', '2')
     ]
 
 
@@ -163,6 +167,9 @@ def test_api_combines_exact_group_with_other_filters(tmp_path, monkeypatch):
     filtered = query(' 30223 ', professor='A. P', room='40', subject='BASE')
     assert [e['group'] for e in filtered] == ['30223', '30223/1', '30223-2', '30223.3']
     assert len(query('30223')) == 7
+    assert [e['group'] for e in query('30223.1')] == ['30223/1']
+    assert [e['group'] for e in query('30223/2')] == ['30223-2']
+    assert [e['group'] for e in query('30223-3')] == ['30223.3']
     assert query('30223', subject='workshop')[0]['extracurricular']
     assert [e['group'] for e in query('3011A')] == ['3011a']
     assert [e['group'] for e in query('2')] == ['2']
@@ -193,14 +200,14 @@ def test_live_board_uses_same_group_year_as_schedule(tmp_path, monkeypatch):
     live = client.get('/departures.json').get_json()['events']
     for events in [schedule, live]:
         assert [(e['group'], e['year']) for e in events] == [
-            ('30223', '2'), ('30229', '3'), ('302210', '2'), ('99999', '')
+            ('30223.1', '2'), ('30229', '3'), ('302210', '2'), ('99999', '')
         ]
 
 
 @pytest.mark.parametrize('middle, group, year', [
-    ('III/30223.2', '30223', '3'),
-    ('anul III / grupa 30223-1', '30223', '3'),
-    ('II/2031/2', '2031', '2'),
+    ('III/30223.2', '30223.2', '3'),
+    ('anul III / grupa 30223-1', '30223-1', '3'),
+    ('II/2031/2', '2031/2', '2'),
     ('302210', '302210', '2'),
 ])
 def test_formatted_group_titles_agree_across_import_and_legacy_events(middle, group, year):
@@ -218,6 +225,46 @@ def test_formatted_group_titles_agree_across_import_and_legacy_events(middle, gr
         assert event['activity_type'] == 'laboratory'
         assert event['professor'] == 'Ana Șerban-Mureșan'
         assert (event['group'], event['year']) == (group, year)
+
+
+def test_published_year_and_subgroup_survive_import_and_old_snapshots(tmp_path, monkeypatch):
+    from datetime import date
+    from tools.build_schedule_by_room import build_schedule, load_events, save_outputs
+
+    monkeypatch.chdir(tmp_path)
+    day = date.today().isoformat()
+    path = tmp_path / 'playwright_captures'
+    calendar = {'cal': {'name': 'Anul III – Grupa 30229', 'room': '40'}}
+    names = ['Imported', 'Explicit title', 'Explicit metadata', 'Old snapshot', 'Calendar year']
+    middles = ['30229/1', 'IV/30229.2', '30229-2', '30229.1', '2026']
+    entries = [
+        {'title': f'{name} (lab) – {middle} – Ana Pop',
+         'source': 'cal' if name != 'Calendar year' else None,
+         'start': f'{day}T{hour:02d}:00:00', 'end': f'{day}T{hour + 1:02d}:00:00'}
+        for hour, (name, middle) in enumerate(zip(names, middles), start=8)
+    ]
+    entries[2]['year'] = '1'
+    atomic_write_json(path / 'input.json', entries)
+    imported = build_schedule(load_events(path / 'input.json'), calendar)
+    snapshot, _ = save_outputs(imported, path)
+    cached = app._read_json_cached(str(snapshot))
+    old, = [e for days in cached.values() for e in days[day] if e['title'] == 'Old snapshot']
+    old.update(group='30229', year='2', year_inferred=True)
+    atomic_write_json(snapshot, cached)
+    atomic_write_json(path / 'calendar_map.json', calendar)
+    monkeypatch.setattr(app, 'ensure_schedule', lambda *args: (snapshot, None))
+    client = app.app.test_client()
+
+    expected = {
+        'Imported': ('30229/1', '3'), 'Explicit title': ('30229.2', '4'),
+        'Explicit metadata': ('30229-2', '1'), 'Old snapshot': ('30229.1', '3'), 'Calendar year': ('', ''),
+    }
+    for events in [client.get('/events.json').get_json(), client.get('/departures.json').get_json()['events']]:
+        assert {e['title']: (e['group'], e['year']) for e in events} == expected
+    for separator in '.-/':
+        response = client.get('/events.json', query_string={'group': f'30229{separator}1'})
+        assert {event['title'] for event in response.get_json()} == {'Imported', 'Old snapshot'}
+    assert len(client.get('/events.json?group=30229').get_json()) == 4
 
 
 def test_group_calendar_excludes_reservations_and_filters_by_activity(tmp_path, monkeypatch):
@@ -245,7 +292,7 @@ def test_group_calendar_excludes_reservations_and_filters_by_activity(tmp_path, 
         assert not any(reservation[key] for key in ('group', 'year', 'group_display', 'professor'))
         classes = [e for e in events if not e.get('reservation')]
         assert len(classes) == 3
-        assert all((e['group'], e['year']) == ('30223', '2') for e in classes)
+        assert {(e['group'], e['year']) for e in classes} == {('30223', '2'), ('30223.1', '2')}
 
     results = client.get('/events.json?group=30223').get_json()
     assert {e['activity_type'] for e in results} == {'laboratory', 'lecture', 'seminar'}

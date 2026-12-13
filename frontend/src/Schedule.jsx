@@ -21,7 +21,7 @@ import {
   activityType,
   TYPE_LABELS,
   typeChipClass,
-  groupCode,
+  normalizeGroupCode,
   groupDisplay,
   groupYear,
   matchesGroup,
@@ -243,7 +243,7 @@ export default function Schedule({ showGroups = false, onShowSchedule }) {
   const [error, setError] = useState(null)
   const [calendarError, setCalendarError] = useState(false)
   const [filters, setFilters] = useState(initial.filters)
-  const selectedYear = groups.get(groupCode(filters.group)) || groupYear(filters.group)
+  const selectedYear = groups.get(normalizeGroupCode(filters.group)) || groupYear(filters.group)
   useEffect(() => {
     setShareUrl('')
   }, [filters.group])

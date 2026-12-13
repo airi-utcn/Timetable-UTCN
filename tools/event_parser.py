@@ -18,7 +18,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tools.title_parser import extract_year_group, infer_group_year
+from tools.title_parser import extract_year_group, infer_group_year, matches_group, normalize_group_code
 
 # Prefer the smarter subject/location parser for consistency across pipeline
 parse_subject_title = None  # type: ignore
@@ -339,8 +339,8 @@ def parse_event(event: dict) -> dict:
     # Resolve once from the original subject. The legacy title parser can
     # mistake a four-digit date for a group before finding its actual label.
     grp = resolve_group(event.get('raw_title') or title, event.get('calendar_name'),
-                        event.get('year'), event.get('group'))
-    result.update(year=grp['year'], group=grp['group'])
+                        event.get('year'), event.get('group'), year_inferred=event.get('year_inferred', False))
+    result.update(year=grp['year'], group=grp['group'], year_inferred=grp['year_inferred'])
     result['display_title'] = parsed_title.display_title or parsed_title.subject
     
     # Parsează locația - încearcă mai multe surse
@@ -442,37 +442,47 @@ def parse_event(event: dict) -> dict:
     return result
 
 
-def resolve_group(title='', calendar='', year='', group='') -> Dict[str, str]:
+def resolve_group(title='', calendar='', year='', group='', *, year_inferred=False) -> dict[str, str | bool]:
     """Fill missing fields, keeping a published year ahead of a code-based guess."""
-    year, group = str(year or '').strip(), str(group or '').strip()
-    # Older schedule snapshots captured unlabelled reunion dates as groups.
-    if not year and re.fullmatch(r'19\d\d', group) and group in str(title):
+    year = '' if year_inferred else str(year or '').strip()
+    group = str(group or '').strip()
+    title = str(title or '')
+    title_year, title_group = extract_year_group(title)
+    # Older snapshots could copy a bare calendar year into the group field.
+    if (not year and not title_group and re.fullmatch(r'(?:19|20)\d{2}', group)
+            and re.search(r'\b' + group + r'\b', title)):
         group = ''
-    for sample in (title, calendar):
-        if not sample or (year and group):
-            continue
-        text = str(sample)
-        explicit_year, code = extract_year_group(text)
+    if (group and title_group and matches_group(title_group, group)
+            and normalize_group_code(title_group) != normalize_group_code(group)):
+        # Recover a subgroup that an earlier snapshot reduced to its parent.
+        group = title_group
+
+    calendar = str(calendar or '')
+    calendar_year, calendar_group = extract_year_group(calendar) if calendar else ('', '')
+    for text, explicit_year, code in ((title, title_year, title_group), (calendar, calendar_year, calendar_group)):
         if not code and not group and not explicit_year and not year:
             # Legacy short labels such as "3A" or "3 A".
             short = re.fullmatch(r'\s*([1-4])\s*([a-z])\s*', text, re.I)
             if short:
                 explicit_year = explicit_year or short[1]
                 code = short[2].upper()
-        if not group or not code or group.lower() == code.lower():
+        if not group or not code or matches_group(group, code) or matches_group(code, group):
             year = year or explicit_year
             group = group or code
-    year = year or infer_group_year(group)
+
+    inferred_year = infer_group_year(group) if not year else ''
+    year = year or inferred_year
     parts = []
     if year:
         parts.append('Year ' + year)
     if group:
         parts.append('Group ' + group)
-    return {'year': year, 'group': group, 'display': ' • '.join(parts)}
+    return {'year': year, 'group': group, 'display': ' • '.join(parts), 'year_inferred': bool(inferred_year)}
 
 
 def parse_group_from_string(s: str) -> Dict[str, str]:
-    return resolve_group(s)
+    fields = resolve_group(s)
+    return {key: fields[key] for key in ('year', 'group', 'display')}
 
 
 # Funcții de compatibilitate cu vechiul API

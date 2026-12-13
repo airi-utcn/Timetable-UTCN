@@ -776,8 +776,8 @@ def _events_files_fingerprint() -> tuple:
                                 ('events.json', 'calendar_map.json', 'import_complete.txt')]
         inputs += [pathlib.Path('config') / 'room_aliases.json',
                    pathlib.Path('config') / 'building_aliases.json']
-        # Rebuild snapshots created before activity types were removed from titles.
-        digest = hashlib.sha256(f'3:{date.today().isoformat()}'.encode())
+        # Rebuild snapshots created before subgroup and study year provenance fixes.
+        digest = hashlib.sha256(f'4:{date.today().isoformat()}'.encode())
         for path in sorted(inputs):
             try:
                 stat = path.stat()
@@ -2125,16 +2125,18 @@ def _apply_event_fields(event, fields):
         event['raw_title'] = event.get('raw_title') or event.get('title')
         if not fields['reservation']:
             fields['professor'] = fields['professor'] or event.get('professor') or ''
-            fields['group'] = fields['group'] or event.get('group') or ''
-            fields['year'] = event.get('year') or fields['year']
+            fields['group'] = event.get('group') or fields['group']
+            fields['year'] = event.get('year') or ''
         event.update(fields, title=fields['display_title'])
     if event.get('reservation'):
         # A booking can share a calendar with classes, but has no study group.
-        event.update(year='', group='', group_display='', professor='')
+        event.update(year='', group='', group_display='', professor='', year_inferred=False)
         return
     info = resolve_group(event.get('raw_title') or event.get('title'),
-                         event.get('calendar_name'), event.get('year'), event.get('group'))
-    event.update(year=info['year'], group=info['group'], group_display=info['display'])
+                         event.get('calendar_name'), event.get('year'), event.get('group'),
+                         year_inferred=event.get('year_inferred', False))
+    event.update(year=info['year'], group=info['group'], group_display=info['display'],
+                 year_inferred=info['year_inferred'])
 
 
 def _build_normalized_schedule_events(schedule, _cmap_for_events):
@@ -2170,8 +2172,6 @@ def _build_normalized_schedule_events(schedule, _cmap_for_events):
                         parsed_building = parsed.get('building', '') or parsed_building
                         parsed_room = parsed.get('room', '')
                         display_title = parsed.get('display_title', '') or title
-                        parsed_year = parsed.get('year', '') or parsed_year
-                        parsed_group = parsed.get('group', '') or parsed_group
                     except Exception:
                         pass
 
@@ -2197,6 +2197,7 @@ def _build_normalized_schedule_events(schedule, _cmap_for_events):
                     'source': e.get('source') if isinstance(e, dict) else None,
                     'calendar_name': e.get('calendar_name'),
                     'year': parsed_year,
+                    'year_inferred': e.get('year_inferred', False),
                     'group': parsed_group,
                     'group_display': parsed_group or '',
                     'parse_warnings': e.get('parse_warnings') or None,
@@ -2237,7 +2238,7 @@ def events_json(*, schedule_snapshot=None, for_availability=False):
     Query params: from, to, subject, professor, room, group
     Always fetches and stores events for the next 2 months by default.
     """
-    from tools.title_parser import calendar_title_fields, parse_calendar_title
+    from tools.title_parser import calendar_title_fields, matches_group, parse_calendar_title
 
     # Import the event parser
     try:
@@ -2402,11 +2403,8 @@ def events_json(*, schedule_snapshot=None, for_availability=False):
             except (ValueError, TypeError, KeyError, OverflowError):
                 pass
             return True
-        if group_filter:
-            code = str(ev.get('group') or '').strip().lower()
-            # Include subgroups but keep 30221 distinct from 302210.
-            if code != group_filter and re.sub(r'[./-][1-9]$', '', code) != group_filter:
-                return False
+        if group_filter and not matches_group(ev.get('group'), group_filter):
+            return False
         subject = ' '.join(str(ev.get(k) or '') for k in ('title', 'subject', 'display_title', 'activity_type')).lower()
         return (not subject_filter or subject_filter in subject) and (
             not professor_filter or professor_filter in str(ev.get('professor') or '').lower()) and (

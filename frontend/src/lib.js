@@ -205,8 +205,12 @@ export function parseRoomFromLocation(loc) {
   return ''
 }
 
+export function normalizeGroupCode(value) {
+  return String(value || '').trim().toUpperCase().replace(/^(\d{4,6})[./-]([1-9])$/, '$1.$2')
+}
+
 export function groupCode(value) {
-  return String(value || '').trim().toUpperCase().replace(/^(\d{4,6})[./-][1-9]$/, '$1')
+  return normalizeGroupCode(value).replace(/^(\d{4,6})\.[1-9]$/, '$1')
 }
 
 // Keep in sync with tools/title_parser.py. The final group number can have two digits.
@@ -215,8 +219,8 @@ export function groupYear(value) {
 }
 
 export function matchesGroup(value, filter) {
-  const query = String(filter || '').trim().toUpperCase()
-  return !query || groupCode(value) === query || String(value || '').trim().toUpperCase() === query
+  const query = normalizeGroupCode(filter)
+  return !query || normalizeGroupCode(value) === query || groupCode(value) === query
 }
 
 export function parseGroupFromString(s) {
@@ -231,11 +235,12 @@ export function parseGroupFromString(s) {
     let m = l.match(/\ban(?!i\b)(?:ul)?\s*[:-]?\s*([1-6]|i{1,3}|iv|vi?)\b/) ||
       l.match(/\byear\s*[:-]?\s*([1-6])\b/) || l.match(/\b([1-6])(?:st|nd|rd|th)?\s*year\b/)
     if (m) year = roman[m[1]] || m[1]
-    m = l.match(/\b(?:grup[aăei]?|gr\.|group)(?=\d|[\s:-])\s*[:-]?\s*([a-z]*\d[a-z0-9]*|[a-z]{1,3})\b/) ||
+    m = l.match(/\b(?:grup[aăei]?|gr\.|group)(?=\d|[\s:-])\s*[:-]?\s*(\d{4,6}(?:[./-][1-9])?|[a-z]*\d[a-z0-9]*|[a-z]{1,3})\b(?![./-]\d)/) ||
       l.match(/\bseri[ae]\s*([a-z0-9]+)\b/)
     if (m) grp = m[1].toUpperCase()
     if (!grp) {
-      m = l.match(/\byear\s*\/\s*(\d{4,6})\b/) || l.match(/\b(\d{5,6})\b/)
+      m = l.match(/\b(?:year|an(?:ul)?\s*[1-6iv]+)\s*\/\s*(\d{4,6}(?:[./-][1-9])?)\b(?![./-]\d)/) ||
+        l.match(/\b(\d{5,6}(?:[./-][1-9])?|\d{4}[./-][1-9])\b(?![./-]\d)/)
       if (m) grp = m[1]
     }
     year = year || groupYear(grp)

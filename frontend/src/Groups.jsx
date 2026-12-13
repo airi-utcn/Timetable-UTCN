@@ -1,20 +1,23 @@
 import React, { useState } from 'react'
 import Icon from './Icon'
-import { groupCode, groupYear } from './lib'
+import { groupCode, groupYear, normalizeGroupCode } from './lib'
 
 export function indexGroups(events) {
   const groups = new Map()
+  const publishedYears = new Set()
   for (const event of events) {
     if (event.reservation) continue
-    const code = groupCode(event.group)
-    if (!code) continue
-    const inferred = groupYear(code)
-    const year = String(event.year || inferred)
+    const subgroup = normalizeGroupCode(event.group)
+    if (!subgroup) continue
+    const parent = groupCode(subgroup)
+    const year = String(event.year || groupYear(subgroup))
     // An old import may have treated a date in an event title as a group.
-    if (!year && /^(19|20)\d{2}$/.test(code)) continue
-    // A published exception must win even if an inferred entry arrived first.
-    if (!groups.get(code) || (groups.get(code) === inferred && event.year))
-      groups.set(code, year)
+    if (!year && /^(19|20)\d{2}$/.test(subgroup)) continue
+    const published = event.year && !event.year_inferred
+    for (const code of subgroup === parent ? [parent] : [parent, subgroup]) {
+      if (!groups.get(code) || (published && !publishedYears.has(code))) groups.set(code, year)
+      if (published) publishedYears.add(code)
+    }
   }
   return groups
 }
@@ -22,12 +25,12 @@ export function indexGroups(events) {
 export default function Groups({ groups, current, onApply, loading, error }) {
   const [input, setInput] = useState(current)
   const [yearFilter, setYearFilter] = useState('')
-  const query = groupCode(input)
+  const query = normalizeGroupCode(input)
   const year = groups.get(query) || groupYear(query)
-  const complete = groups.has(query) || /^\d{4,6}[A-Z]?$/.test(query)
+  const complete = groups.has(query) || /^\d{4,6}(?:[A-Z]|\.[1-9])?$/.test(query)
   const years = [...new Set(groups.values())].filter(Boolean).sort()
   const matches = [...groups.keys()]
-    .filter((code) => code.startsWith(query))
+    .filter((code) => code.startsWith(query) && (query.includes('.') || code === groupCode(code)))
     .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
 
   return (
@@ -107,11 +110,11 @@ export default function Groups({ groups, current, onApply, loading, error }) {
                     className="btn"
                     key={code}
                     aria-label={'Group ' + code + (y ? ', Year ' + y : '')}
-                    aria-current={code === groupCode(current) || undefined}
+                    aria-current={code === normalizeGroupCode(current) || undefined}
                     onClick={() => onApply(code)}
                   >
                     {code}
-                    <Icon name={code === groupCode(current) ? 'check' : 'chevron'} size={15} />
+                    <Icon name={code === normalizeGroupCode(current) ? 'check' : 'chevron'} size={15} />
                   </button>
                 ))}
               </div>
