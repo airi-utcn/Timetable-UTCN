@@ -209,3 +209,27 @@ it('skips similarly numbered groups and disabled calendars on the next matching 
     url.includes('from=2026-11-19&to=2026-11-19&group=30221')
   )).toBe(true))
 })
+
+it('keeps reservations out of group lists and finds the next class by activity', async () => {
+  window.history.replaceState({}, '', '/?date=2026-11-16&view=day&group=30223&subject=laboratory')
+  const events = [
+    { title: 'Room reserved', reservation: true, group: '30224', start: '2026-11-16T08:00:00' },
+    { title: 'Room reserved', reservation: true, group: '30223', start: '2026-11-16T09:00:00' },
+    { title: 'Databases', group: '30223', activity_type: 'laboratory', professor: 'Ana Pop',
+      start: '2026-11-17T10:00:00', end: '2026-11-17T12:00:00' }
+  ]
+  vi.stubGlobal('fetch', vi.fn(async (url) => ({
+    ok: true, json: async () => url.includes('calendars') ? {} : events
+  })))
+  render(<App />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Go to next matching day' }))
+  const card = screen.getByRole('button', { name: /10:00.*Databases/ })
+  expect(card.textContent).toContain('Year 2 • 30223')
+  expect(card.textContent).toContain('Ana Pop')
+  expect(card.style.getPropertyValue('--event-color')).toContain('--type-laboratory')
+  expect(groupDisplay(events[0])).toBe('')
+  fireEvent.click(screen.getByRole('button', { name: 'Groups' }))
+  fireEvent.change(screen.getByLabelText('Group number'), { target: { value: '' } })
+  expect(screen.queryByText('30224')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Group 30223, Year 2' })).toBeTruthy()
+})

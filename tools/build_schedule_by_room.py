@@ -40,11 +40,14 @@ import re
 from dateutil import parser as dtparser
 import sys
 
-# Import parserul inteligent pentru subiecte
-from subject_parser import get_parser, parse_title, get_mappings
-# Structured parser (canonical "Subject (type) year/group Professor" format)
-from title_parser import parse_structured, display_title as structured_display_title
-from room_csv import room_from_sala_name
+if __package__:
+    from .subject_parser import get_parser, parse_title, get_mappings
+    from .title_parser import calendar_title_fields, parse_calendar_title
+    from .room_csv import room_from_sala_name
+else:  # Running python tools/build_schedule_by_room.py directly
+    from subject_parser import get_parser, parse_title, get_mappings
+    from title_parser import calendar_title_fields, parse_calendar_title
+    from room_csv import room_from_sala_name
 
 # Ensure stdout/stderr use UTF-8 where the platform default may be cp1252 (Windows).
 try:
@@ -359,6 +362,7 @@ def load_events(path: str):
             'title': title, 
             'location': location, 
             'raw': item.get('raw'), 
+            'organizer': item.get('organizer'),
             'professor': prof,
             'source': item.get('source'),
             'color': item.get('color')
@@ -390,15 +394,9 @@ def build_schedule(events, calendar_map=None):
         source = ev.get('source') if isinstance(ev, dict) else None
 
         # ── structured parse (canonical format) with legacy fallback ──
-        structured = parse_structured(title)
-        subj, room_legacy, legacy_display, professor = guess_subject_and_room(title, location)
-
-        if structured.matched:
-            subj = structured.subject_name or subj
-            professor = structured.professor_name or professor
-            disp = structured_display_title(structured)
-        else:
-            disp = legacy_display or title
+        structured = parse_calendar_title(ev, calendar_map.get(source))
+        fields = calendar_title_fields(structured)
+        subj, room_legacy, legacy_display, legacy_professor = guess_subject_and_room(title, location)
         if structured.warnings:
             parse_warning_count += 1
 
@@ -411,19 +409,21 @@ def build_schedule(events, calendar_map=None):
         st = ev.get('start')
         end = ev.get('end')
         day = st.date().isoformat()
-        prof = ev.get('professor') or professor or None
+        prof = fields.get('professor') or ev.get('professor') or legacy_professor
         schedule[room][day].append({
             'start': st,
             'end': end,
-            'title': disp or title,
+            'title': fields.get('display_title') or legacy_display or title,
             'raw_title': title,
-            'subject': subj,
+            'subject': fields.get('subject') or subj,
             'activity_type': structured.activity_type or None,
             'year': structured.study_year or None,
             'group': structured.group or None,
             'location': location,
             'building': building,
-            'professor': prof,
+            'professor': None if structured.reservation else prof or None,
+            'reservation': structured.reservation,
+            'organizer': structured.organizer,
             'source': source,
             'color': ev.get('color') if isinstance(ev, dict) else None,
             'parse_warnings': structured.warnings or None,
@@ -473,6 +473,8 @@ def save_outputs(schedule, out_dir: pathlib.Path):
                     'location': e['location'],
                     'building': e.get('building'),
                     'professor': e.get('professor'),
+                    'reservation': e.get('reservation', False),
+                    'organizer': e.get('organizer') or '',
                     'source': e.get('source'),
                     'color': e.get('color'),
                     'parse_warnings': e.get('parse_warnings'),
@@ -484,7 +486,7 @@ def save_outputs(schedule, out_dir: pathlib.Path):
     cpath = out_dir / 'schedule_by_room.csv'
     buffer = io.StringIO(newline='')
     writer = csv.writer(buffer)
-    writer.writerow(['room', 'date', 'start', 'end', 'subject', 'professor', 'title', 'location'])
+    writer.writerow(['room', 'date', 'start', 'end', 'subject', 'professor', 'title', 'location', 'organizer', 'activity_type'])
     def safe_cell(value):
         if isinstance(value, str) and value.lstrip().startswith(('=', '+', '-', '@')):
             return "'" + value
@@ -494,7 +496,8 @@ def save_outputs(schedule, out_dir: pathlib.Path):
             for event in evs:
                 writer.writerow([safe_cell(value) for value in [
                     room, day, event.get('start'), event.get('end'), event.get('subject'),
-                    event.get('professor'), event.get('title'), event.get('location'),
+                    event.get('professor'), event.get('title'), event.get('location'), event.get('organizer'),
+                    event.get('activity_type'),
                 ]])
     atomic_write_bytes(cpath, buffer.getvalue().encode('utf-8'))
 

@@ -195,3 +195,59 @@ def test_live_board_uses_same_group_year_as_schedule(tmp_path, monkeypatch):
         assert [(e['group'], e['year']) for e in events] == [
             ('30223', '2'), ('30229', '3'), ('302210', '2'), ('99999', '')
         ]
+
+
+@pytest.mark.parametrize('middle, group, year', [
+    ('III/30223.2', '30223', '3'),
+    ('anul III / grupa 30223-1', '30223', '3'),
+    ('II/2031/2', '2031', '2'),
+    ('302210', '302210', '2'),
+])
+def test_formatted_group_titles_agree_across_import_and_legacy_events(middle, group, year):
+    from datetime import datetime
+    from tools.build_schedule_by_room import build_schedule
+
+    title = f'Baze de date (laborator) – {middle} – Ana Șerban-Mureșan'
+    raw = {'title': title, 'source': 'cal', 'start': datetime(2026, 12, 14, 8)}
+    calendars = {'cal': {'name': 'UTCN Sala 40', 'room': '40'}}
+    imported = build_schedule([raw], calendars)
+    for schedule in [imported, {'40': {'2026-12-14': [raw]}}]:
+        event, = app._build_normalized_schedule_events(schedule, calendars)['2026-12-14']
+        assert event['raw_title'] == title
+        assert event['display_title'] == 'Baze de date'
+        assert event['activity_type'] == 'laboratory'
+        assert event['professor'] == 'Ana Șerban-Mureșan'
+        assert (event['group'], event['year']) == (group, year)
+
+
+def test_group_calendar_excludes_reservations_and_filters_by_activity(tmp_path, monkeypatch):
+    from datetime import date
+
+    monkeypatch.chdir(tmp_path)
+    day = date.today().isoformat()
+    path = tmp_path / 'playwright_captures/schedule_by_room.json'
+    entries = [
+        {'title': 'Rezervare sală – Ana Pop', 'source': 'cal', 'start': day + 'T09:00:00'},
+        {'title': 'Databases (lab) – II/30223.1 – A. Pop', 'source': 'cal', 'start': day + 'T10:00:00'},
+        {'title': 'Databases (lecture) – II – A. Pop', 'source': 'cal', 'start': day + 'T12:00:00'},
+    ]
+    atomic_write_json(path, {'40': {day: entries}})
+    atomic_write_json(path.parent / 'calendar_map.json', {'cal': {'name': 'Group 30223', 'room': '40'}})
+    monkeypatch.setattr(app, 'ensure_schedule', lambda *args: (path, None))
+    app.init_db()
+    app.add_manual_event_db({'title': 'Algebra (seminar) – 30223 – A. Pop',
+                             'start': day + 'T14:00:00', 'location': '40'})
+    client = app.app.test_client()
+    for events in [client.get('/events.json').get_json(), client.get('/departures.json').get_json()['events']]:
+        reservation, = [e for e in events if e.get('reservation')]
+        assert reservation['organizer'] == 'Ana Pop'
+        assert reservation['title'] == 'Room reserved'
+        assert not any(reservation[key] for key in ('group', 'year', 'group_display', 'professor'))
+        classes = [e for e in events if not e.get('reservation')]
+        assert len(classes) == 3
+        assert all((e['group'], e['year']) == ('30223', '2') for e in classes)
+
+    results = client.get('/events.json?group=30223').get_json()
+    assert {e['activity_type'] for e in results} == {'laboratory', 'lecture', 'seminar'}
+    lab, = client.get('/events.json?group=30223&subject=laboratory').get_json()
+    assert lab['title'] == 'Databases'

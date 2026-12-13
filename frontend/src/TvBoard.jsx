@@ -1,9 +1,10 @@
 import logoLight from './assets/utcn-logo-light.svg'
 import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react'
+import TvBuildingPicker, { remoteKey } from './TvBuildingPicker'
 import {
-  CANONICAL_BUILDINGS, buildingLabel, normalizeBuilding,
+  CANONICAL_BUILDINGS, normalizeBuilding,
   formatHM, localDateStr, addLocalDays, eventStatus, activityType, TYPE_LABELS,
-  typeChipClass, groupDisplay, roomDisplay, progressPct,
+  typeChipClass, eventAccent, eventPerson, groupDisplay, roomDisplay, progressPct,
 } from './lib'
 
 const REFRESH_MS = 5 * 60 * 1000   // data refresh
@@ -20,7 +21,8 @@ function cardsThatFit(list) {
 
 function readBuildingParam() {
   try {
-    return new URLSearchParams(window.location.search).get('building') || ''
+    const building = new URLSearchParams(window.location.search).get('building')
+    return CANONICAL_BUILDINGS.includes(building) ? building : ''
   } catch (e) { return '' }
 }
 
@@ -33,10 +35,11 @@ const TvCard = React.memo(function TvCard({ ev, now, calendars }) {
   const pct = progressPct(ev, now)
   const type = activityType(ev)
   const grp = groupDisplay(ev, calendars)
+  const person = eventPerson(ev)
   return (
     <div
       className={'tv-card' + (st.key === 'ongoing' ? ' is-ongoing' : '')}
-      style={{ '--row-accent': ev.color || 'var(--accent)' }}
+      style={{ '--row-accent': eventAccent(ev, type) }}
     >
       <div className="tv-card-time">
         <div className="start">{formatHM(ev.start)}</div>
@@ -48,10 +51,10 @@ const TvCard = React.memo(function TvCard({ ev, now, calendars }) {
           {type && <span className={typeChipClass(type)}>{TYPE_LABELS[type]}</span>}
           <span className={'status status-' + st.key}><span>{statusText}</span></span>
         </div>
-        {(grp || ev.professor) && (
+        {(grp || person) && (
           <div className="tv-card-meta tv-card-details">
             {grp && <span title={grp}>{grp}</span>}
-            {ev.professor && <span title={ev.professor}>{ev.professor}</span>}
+            {person && <span title={person}>{person}</span>}
           </div>
         )}
       </div>
@@ -86,6 +89,8 @@ export default function TvBoard({ onExit }) {
   const abortRef = useRef(null)
   const nowListRef = useRef(null)
   const nextListRef = useRef(null)
+  const buildingButtonRef = useRef(null)
+  const exitRef = useRef(null)
 
   // 1-second clock
   useEffect(() => {
@@ -230,9 +235,20 @@ export default function TvBoard({ onExit }) {
     weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
   })
 
+  const handleHeaderKeys = (event) => {
+    const key = remoteKey(event)
+    if (event.target === buildingButtonRef.current && key === 'ArrowRight') {
+      event.preventDefault()
+      exitRef.current.focus()
+    } else if (event.target === exitRef.current && key === 'ArrowLeft') {
+      event.preventDefault()
+      buildingButtonRef.current.focus()
+    }
+  }
+
   return (
     <div className="tv">
-      <header className="tv-header">
+      <header className="tv-header" onKeyDown={handleHeaderKeys}>
         <div className="tv-brand">
           <img className="tv-logo" src={logoLight} alt="UTCN" width="86" height="55" />
           <div>
@@ -240,25 +256,12 @@ export default function TvBoard({ onExit }) {
             <div className="sub">Technical University of Cluj-Napoca</div>
           </div>
         </div>
-        <div className="field tv-building-field">
-          <label htmlFor="tv-building-select">BUILDING</label>
-          <select
-            id="tv-building-select"
-            value={building}
-            onChange={e => setBuilding(e.target.value)}
-            aria-label="Select building"
-          >
-            <option value="">All buildings</option>
-            {CANONICAL_BUILDINGS.map(b => (
-              <option key={b} value={b}>{buildingLabel(b)}</option>
-            ))}
-          </select>
-        </div>
+        <TvBuildingPicker value={building} onChange={setBuilding} buttonRef={buildingButtonRef} />
         <div className="tv-clock">
           <div className="time">{timeStr}<span className="sec">:{secStr}</span></div>
           <div className="date">{dateStr}</div>
         </div>
-        <button className="btn ghost tv-exit" onClick={onExit} title="Exit display mode">✕ Exit</button>
+        <button type="button" className="btn ghost tv-exit" ref={exitRef} onClick={onExit} title="Exit display mode">✕ Exit</button>
       </header>
 
       {error && <div className="alert alert-error"><strong>Connection issue:</strong> {error} — showing last known data.</div>}

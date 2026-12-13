@@ -164,13 +164,15 @@ const TYPE_SYNONYMS = {
   laboratory: 'laboratory', lab: 'laboratory', laborator: 'laboratory', practice: 'laboratory',
   seminar: 'seminar',
   project: 'project', proiect: 'project',
+  conference: 'conference', conferinta: 'conference',
+  workshop: 'workshop',
 }
 
 export function activityType(ev) {
   if (!ev) return ''
   if (ev.activity_type && TYPE_SYNONYMS[ev.activity_type]) return TYPE_SYNONYMS[ev.activity_type]
   const t = ((ev.display_title || ev.title || '') + '').toLowerCase()
-  const m = t.match(/\((exam|examen|colocviu|lecture|curs|course|laboratory|lab|laborator|seminar|project|proiect|practice)\)/)
+  const m = t.match(/\((exam|examen|colocviu|lecture|curs|course|laboratory|lab|laborator|seminar|project|proiect|practice|conference|conferinta|workshop)\)/)
   if (m) return TYPE_SYNONYMS[m[1]] || ''
   return ''
 }
@@ -178,10 +180,16 @@ export function activityType(ev) {
 export const TYPE_LABELS = {
   exam: 'Exam', lecture: 'Lecture', laboratory: 'Laboratory',
   seminar: 'Seminar', project: 'Project',
+  conference: 'Conference', workshop: 'Workshop',
 }
 
 export function typeChipClass(type) {
   return type && TYPE_LABELS[type] ? `chip chip-${type}` : 'chip chip-other'
+}
+
+export function eventAccent(ev, type) {
+  if (type) return `var(--type-${type}, var(--type-other))`
+  return ev.reservation ? 'var(--text-faint)' : ev.color || 'var(--accent)'
 }
 
 // ── Legacy text fallbacks (older data without structured fields) ─────
@@ -239,6 +247,7 @@ export function parseGroupFromString(s) {
 }
 
 export function groupDisplay(ev, calendars = {}) {
+  if (ev.reservation) return ''
   const year = ev.year || groupYear(ev.group)
   if (year && ev.group) return `Year ${year} • ${ev.group}`
   if (ev.year) return `Year ${ev.year}`
@@ -246,6 +255,10 @@ export function groupDisplay(ev, calendars = {}) {
   if (ev.group_display) return ev.group_display
   const calName = (calendars[ev.source] && calendars[ev.source].name) || ev.calendar_name || ''
   return parseGroupFromString(ev.raw_title || ev.title) || parseGroupFromString(calName) || parseGroupFromString(ev.subject)
+}
+
+export function eventPerson(ev) {
+  return (ev.reservation ? ev.organizer : ev.professor) || ''
 }
 
 export function roomDisplay(ev) {

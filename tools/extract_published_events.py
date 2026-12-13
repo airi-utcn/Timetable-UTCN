@@ -117,6 +117,7 @@ def main():
                         'end': ev.end.isoformat() if getattr(ev, 'end', None) else None,
                         'title': getattr(ev, 'title', '') or '',
                         'location': getattr(ev, 'location', '') or '',
+                        'organizer': getattr(ev, 'organizer', '') or '',
                         'raw': {},
                     })
                 except Exception:

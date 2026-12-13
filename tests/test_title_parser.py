@@ -8,7 +8,7 @@ import pytest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'tools'))
 
-from title_parser import parse_structured, display_title  # noqa: E402
+from title_parser import calendar_title_fields, display_title, parse_calendar_title, parse_structured  # noqa: E402
 
 
 # ── Canonical examples from the spec ──────────────────────────────────
@@ -63,6 +63,41 @@ def test_romanian_year_and_group():
     assert p.study_year == "2"
     assert p.group == "30221"
     assert p.professor_name == "M. Dinsoreanu"
+
+
+@pytest.mark.parametrize("separator,year_and_group,expected_group", [
+    (' – ', 'anul II/30221', '30221'),
+    ('—', 'II/30221', '30221'),
+    (' - ', '2nd year', ''),
+])
+def test_common_title_format_keeps_lecturer_name(separator, year_and_group, expected_group):
+    p = parse_structured(separator.join(['Baze de date (laborator)', year_and_group, 'Ana Șerban-Mureșan']))
+    assert display_title(p) == 'Baze de date'
+    assert (p.study_year, p.group, p.professor_name) == ('2', expected_group, 'Ana Șerban-Mureșan')
+
+
+@pytest.mark.parametrize("title,metadata,expected_person", [
+    ('Rezervare sală – Ana Șerban', {}, 'Ana Șerban'),
+    ('Reserve room', {'organizer': 'Ana Șerban'}, 'Ana Șerban'),
+    ('Reserved', {'organizer': 'UTCN Sala 40'}, ''),
+    ('Room reserved', {}, ''),
+    ('Șerban, Ana', {'raw': {'Organizer': {'Mailbox': {'Name': 'Ana Șerban'}}}}, 'Ana Șerban'),
+    ('Room reserved', {'raw': {'OrganizerName': 'Ana Șerban', 'IsPrivate': True}}, ''),
+])
+def test_room_reservation_titles(title, metadata, expected_person):
+    parsed = parse_calendar_title({'title': title, **metadata}, {'room': '40', 'name': 'UTCN Sala 40'})
+    fields = calendar_title_fields(parsed)
+    assert fields['display_title'] == 'Room reserved'
+    assert fields['reservation'] is True
+    assert fields['organizer'] == expected_person
+    assert fields['professor'] == ''
+
+
+@pytest.mark.parametrize("title", ['Sorin Popescu', 'Research Review', 'Design Workshop'])
+def test_unstructured_subject_alone_does_not_identify_organizer(title):
+    parsed = parse_calendar_title({'title': title, 'raw': {'Attendees': [{'Name': title}]}}, {'room': '40'})
+    assert not parsed.reservation
+    assert parsed.subject_name == title
 
 
 # ── Tolerance: spaces, commas, missing parts ──────────────────────────
@@ -132,7 +167,9 @@ def test_to_dict_fields():
 
 def test_display_title():
     p = parse_structured("Algorithms (laboratory) 2nd year/30221 R. Potolea")
-    assert display_title(p) == "Algorithms (Laboratory)"
+    fields = calendar_title_fields(p)
+    assert fields['display_title'] == 'Algorithms'
+    assert fields['activity_type'] == 'laboratory'
 
 
 def test_room_never_parsed_from_title():

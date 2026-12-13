@@ -103,3 +103,19 @@ def test_unparsed_event_kept_with_warnings():
     stored = sched['40']['2026-06-11'][0]
     assert stored['parse_warnings']          # kept, not dropped
     assert stored['raw_title'] == "Mystery event with no structure"
+
+
+def test_reservations_keep_time_room_and_organizer_separate():
+    from app import _build_normalized_schedule_events
+
+    reservation = _mk_event('Room reserved', source='abc12345')
+    reservation['organizer'] = 'Ana Șerban'
+    built = build_schedule([reservation], calendar_map=CAL_MAP)
+    for snapshot in (built, {'40': {'2026-06-11': [reservation]}}):
+        normalized = _build_normalized_schedule_events(snapshot, CAL_MAP)['2026-06-11'][0]
+        assert normalized['title'] == normalized['display_title'] == 'Room reserved'
+        assert normalized['room'] == '40'
+        assert normalized['start'] == reservation['start']
+        assert normalized['professor'] in ('', None)
+        assert normalized['organizer'] == 'Ana Șerban'
+        assert normalized['reservation'] is True

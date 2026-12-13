@@ -35,6 +35,29 @@ The filter includes subgroups such as `30223.1` and `30223/2`. Classes labeled o
 
 If you are an end user, nothing special is required; just visit the public site and use the controls.
 
+### Event titles and room reservations
+
+Use the same subject format in Outlook and Teams for classes:
+
+`Denumire disciplină (tip activitate) – an studiu[/grupă] – cadru didactic`
+
+For example, `Baze de date (laborator) – anul II/30221 – Ana Popescu`.
+The group is optional. Timetable uses the subject as the title and displays the
+activity type, year, group and lecturer separately. Older title formats
+continue to work.
+
+For a room-only booking with an editable subject, use `Rezervare sală – Nume Prenume`
+or `Room reserved – Name`. Timetable shows **Room reserved** and puts the name in
+the organizer field. A generic reservation from a Teams panel also appears as
+**Room reserved** when the feed publishes a recognizable reservation subject.
+If the feed provides an organizer display name, Timetable can show it when it
+identifies a person. A room account or a missing organizer leaves the field empty.
+
+To keep the academic subject in the calendar published by Exchange, the resource
+mailbox needs `DeleteSubject` and `AddOrganizerToSubject` set to `False`. If the
+published subject instead matches the organizer's name on a room calendar,
+Timetable displays it as a reservation with the organizer in the person field.
+
 ## Admin interface (what admins can do)
 
 The admin UI is reachable at `/admin` and provides a React-based management shell. Typical admin tasks:

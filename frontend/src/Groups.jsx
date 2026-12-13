@@ -5,6 +5,7 @@ import { groupCode, groupYear } from './lib'
 export function indexGroups(events) {
   const groups = new Map()
   for (const event of events) {
+    if (event.reservation) continue
     const code = groupCode(event.group)
     if (!code) continue
     const inferred = groupYear(code)

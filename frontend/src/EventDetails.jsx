@@ -5,6 +5,8 @@ import {
   groupDisplay,
   formatHM,
   eventStatus,
+  eventPerson,
+  eventAccent,
   activityType,
   TYPE_LABELS,
   displayCalendarName
@@ -42,9 +44,10 @@ export default function EventDetails({ event, calendars, onClose }) {
     trust = freshness(calendar),
     status = eventStatus(event),
     type = activityType(event)
+  const personLabel = event.reservation ? 'Organizer' : 'Professor'
   const fields = [
-    ['Professor', event.professor || 'Not provided'],
-    ['Year / group', groupDisplay(event, calendars) || 'Not provided'],
+    [personLabel, eventPerson(event) || 'Not provided'],
+    ...(!event.reservation ? [['Year / group', groupDisplay(event, calendars) || 'Not provided']] : []),
     ['Room', roomDisplay(event)],
     ['Building', event.building || calendar?.building || 'Not provided']
   ]
@@ -62,17 +65,21 @@ export default function EventDetails({ event, calendars, onClose }) {
       }}
     >
       <div className="detail-top">
-        <span className="eyebrow">Class details</span>
+        <span className="eyebrow">{event.reservation ? 'Reservation details' : 'Class details'}</span>
         <button
           className="icon-control dialog-close"
           onClick={dismiss}
           autoFocus
-          aria-label="Close class details"
+          aria-label={event.reservation ? 'Close reservation details' : 'Close class details'}
         >
           <Icon name="close" />
         </button>
       </div>
-      {type && <span className="detail-type">{TYPE_LABELS[type]}</span>}
+      {type && (
+        <span className="detail-type" style={{ color: eventAccent(event, type) }}>
+          {TYPE_LABELS[type]}
+        </span>
+      )}
       <h2 id="event-detail-title">
         {event.display_title || event.title || 'Event details'}
       </h2>
@@ -116,7 +123,7 @@ export default function EventDetails({ event, calendars, onClose }) {
       </dl>
       {event.description && (
         <section className="detail-description">
-          <h3>About this class</h3>
+          <h3>{event.reservation ? 'About this reservation' : 'About this class'}</h3>
           <p>{event.description}</p>
         </section>
       )}
