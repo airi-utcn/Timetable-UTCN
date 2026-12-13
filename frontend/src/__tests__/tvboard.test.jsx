@@ -43,7 +43,7 @@ describe('TvBoard with data', () => {
     const events = [
       {
         title: 'Algorithms (laboratory) 2nd year/30221 R. Potolea',
-        display_title: 'Algorithms (Laboratory)',
+        display_title: 'Algorithms',
         activity_type: 'laboratory',
         year: '2', group: '30221',
         professor: 'R. Potolea',
@@ -54,7 +54,7 @@ describe('TvBoard with data', () => {
       },
       {
         title: 'AI (lecture) 3rd year A. Groza',
-        display_title: 'Artificial Intelligence (Lecture)',
+        display_title: 'Artificial Intelligence',
         activity_type: 'lecture',
         professor: 'A. Groza',
         room: 'P03',
@@ -78,7 +78,9 @@ describe('TvBoard with data', () => {
   it('shows ongoing event in NOW with its room', async () => {
     render(<TvBoard onExit={() => {}} />)
     await waitFor(() => {
-      expect(screen.getByText('Algorithms (Laboratory)')).toBeTruthy()
+      const card = screen.getByText('Algorithms').closest('.tv-card')
+      expect(within(card).getByText('Laboratory')).toBeTruthy()
+      expect(card.style.getPropertyValue('--row-accent')).toContain('var(--type-laboratory,')
       expect(screen.getByText('40')).toBeTruthy()
     })
   })
@@ -92,6 +94,22 @@ describe('TvBoard with data', () => {
     })
     render(<TvBoard onExit={() => {}} />)
     await waitFor(() => expect(screen.getByText('Mystery')).toBeTruthy())
+  })
+
+  it('displays the organizer below the room reservation title', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 10, 14))
+    const reservation = {
+      title: 'Room reserved', reservation: true, organizer: 'Ana Șerban',
+      room: 'P03', start: todayAt(13), end: todayAt(15),
+    }
+    global.fetch = vi.fn(url => okJson(String(url).includes('/events.json') ? [reservation] : {}))
+    render(<TvBoard onExit={() => {}} />)
+
+    const now = within(await screen.findByRole('region', { name: 'Classes in progress' }))
+    expect(now.getByText('Room reserved')).toBeTruthy()
+    expect(now.getByText('Ana Șerban')).toBeTruthy()
+    expect(now.getByText('P03')).toBeTruthy()
   })
 
   it('reaches and applies the last building using remote keys', async () => {

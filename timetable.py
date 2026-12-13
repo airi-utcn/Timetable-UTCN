@@ -27,12 +27,13 @@ except Exception:
 
 
 class Event:
-    def __init__(self, start: datetime, end: Optional[datetime], title: str, location: Optional[str] = None, description: Optional[str] = None):
+    def __init__(self, start: datetime, end: Optional[datetime], title: str, location: Optional[str] = None, description: Optional[str] = None, organizer: str = ''):
         self.start = start
         self.end = end
         self.title = title.strip() if title else ""
         self.location = location or ""
         self.description = description or ""
+        self.organizer = organizer
 
     def day(self) -> date:
         return self.start.date()
@@ -131,7 +132,8 @@ def parse_ics_from_url(ics_url: str, verbose: bool = False,
                 events.append(Event(start=start, end=end,
                                     title=item.get("title") or "",
                                     location=item.get("location") or "",
-                                    description=item.get("description") or ""))
+                                    description=item.get("description") or "",
+                                    organizer=item.get("organizer") or ""))
             except Exception:
                 continue
         return events

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import {
   CANONICAL_BUILDINGS, buildingLabel, normalizeBuilding,
   formatHM, localDateStr, addLocalDays, eventStatus, activityType, TYPE_LABELS,
-  typeChipClass, groupDisplay, roomDisplay, displayCalendarName,
+  typeChipClass, eventAccent, eventPerson, groupDisplay, roomDisplay, displayCalendarName,
 } from './lib'
 
 const SLIDE_MS = 10000
@@ -16,7 +16,7 @@ const BoardRow = React.memo(function BoardRow({ ev, now, calendarsMap }) {
   return (
     <div
       className={'evt-row' + (st.key === 'ongoing' ? ' is-ongoing' : '') + (st.key === 'finished' ? ' is-finished' : '')}
-      style={{ '--row-accent': ev.color || 'var(--accent)' }}
+      style={{ '--row-accent': eventAccent(ev, type) }}
     >
       <div className="evt-time">
         <span className="start">{formatHM(ev.start)}</span>
@@ -29,7 +29,7 @@ const BoardRow = React.memo(function BoardRow({ ev, now, calendarsMap }) {
           {ev.calendar_name && <span className="meta">{displayCalendarName(ev.calendar_name)}</span>}
         </span>
       </div>
-      <span className="evt-prof">{ev.professor || '—'}</span>
+      <span className="evt-prof">{eventPerson(ev) || '—'}</span>
       <span className="evt-room">{roomDisplay(ev)}</span>
       <span className="evt-group">{groupDisplay(ev, calendarsMap) || '—'}</span>
       <span className={'evt-status status status-' + st.key}>{st.text}</span>
@@ -41,7 +41,7 @@ function Board({ evts, emptyMsg, now, calendarsMap }) {
   return (
     <div className="evt-table">
       <div className="evt-head" aria-hidden="true">
-        <span>Time</span><span>Class</span><span>Professor</span>
+        <span>Time</span><span>Event</span><span>Person</span>
         <span>Room</span><span>Year / Group</span><span style={{ textAlign: 'right' }}>Status</span>
       </div>
       {evts.length === 0 ? (

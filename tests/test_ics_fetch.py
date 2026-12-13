@@ -40,6 +40,18 @@ def test_simple_event_parsed():
     assert evs[0]['location'] == 'UTCN - Baritiu - Sala 40'
 
 
+@pytest.mark.parametrize('classification,expected_name', [('', 'Ana Șerban'), ('CLASS:PRIVATE\r\n', '')])
+def test_published_organizer_display_name(classification, expected_name):
+    ics = _wrap(
+        'BEGIN:VEVENT\r\nUID:booking\r\nDTSTART:20260611T080000\r\n'
+        'SUMMARY:Room reserved\r\n'
+        'ORGANIZER;CN="Ana Șerban":mailto:ana@example.org\r\n'
+        + classification + 'END:VEVENT\r\n'
+    )
+    event, = parse_ics_text(ics, date(2026, 6, 11), date(2026, 6, 11))
+    assert event['organizer'] == expected_name
+
+
 def test_recurring_weekly_event_expanded():
     """The historical bug: weekly RRULE classes appeared only once."""
     ics = _wrap(

@@ -28,10 +28,10 @@
   --danger: #dc2626;
 
   --type-lecture:    #2563c9;
-  --type-laboratory: #178a5e;
+  --type-laboratory: #13774f;
   --type-seminar:    #6d4fc4;
-  --type-exam:       #ad6c14;
-  --type-project:    #0f8a80;
+  --type-exam:       #966011;
+  --type-project:    #0d776e;
   --type-other:      #5f6b7a;
 
   /* blueprint grid lines */
@@ -295,7 +295,7 @@ input, select { font-family: inherit; }
 .chip-seminar    { color: var(--type-seminar);    border-color: currentColor; }
 .chip-exam       { color: var(--type-exam);       border-color: currentColor; }
 .chip-project    { color: var(--type-project);    border-color: currentColor; }
-.chip-other      { color: var(--type-other);      border-color: var(--border-2); }
+.chip-other, .chip-conference, .chip-workshop { color: var(--type-other); border-color: var(--border-2); }
 
 /* status badges */
 .status {
@@ -421,9 +421,8 @@ input, select { font-family: inherit; }
   opacity: 0.5;
   pointer-events: none;
 }
-.evt-row:hover { background: var(--surface-2); border-left-color: var(--accent); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06); transform: translateY(-1px); }
+.evt-row:hover { background: var(--surface-2); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06); transform: translateY(-1px); }
 .evt-row.is-ongoing {
-  border-left-color: var(--ok);
   background: linear-gradient(90deg, color-mix(in srgb, var(--ok) 6%, var(--surface)) 0%, var(--surface) 45%);
 }
 .evt-row.is-finished { opacity: 0.75; }
@@ -716,7 +715,6 @@ input, select { font-family: inherit; }
   opacity: 0.45;
 }
 .tv-card.is-ongoing {
-  border-left-color: var(--ok);
   background: linear-gradient(90deg, color-mix(in srgb, var(--ok) 5%, var(--surface)) 0%, var(--surface) 48%);
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.06);
 }

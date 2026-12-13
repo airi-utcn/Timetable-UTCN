@@ -2400,6 +2400,7 @@ svg {
 }
 .week-event.current {
   border-color: var(--accent);
+  border-left-color: var(--event-color);
   box-shadow: inset 0 0 0 1px var(--accent);
 }
 .week-event strong {
@@ -2435,9 +2436,6 @@ svg {
 }
 .agenda-card.current .agenda-time time {
   color: var(--accent);
-}
-.agenda-card.current .agenda-content {
-  border-color: var(--accent);
 }
 .agenda-meta .agenda-room {
   font-size: 12px;

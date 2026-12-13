@@ -15,6 +15,8 @@ import {
   localDateStr,
   addLocalDays,
   eventStatus,
+  eventPerson,
+  eventAccent,
   activityType,
   TYPE_LABELS,
   typeChipClass,
@@ -72,7 +74,7 @@ const ScheduleRow = React.memo(function ScheduleRow({
         (st.key === 'ongoing' ? ' is-ongoing' : '') +
         (st.key === 'finished' ? ' is-finished' : '')
       }
-      style={{ '--row-accent': ev.color || 'var(--accent)' }}
+      style={{ '--row-accent': eventAccent(ev, type) }}
     >
       <div className="evt-time">
         <span className="start">{formatHM(ev.start)}</span>
@@ -94,7 +96,7 @@ const ScheduleRow = React.memo(function ScheduleRow({
           )}
         </span>
       </div>
-      <span className="evt-prof">{ev.professor || '—'}</span>
+      <span className="evt-prof">{eventPerson(ev) || '—'}</span>
       <span className="evt-room">{roomDisplay(ev)}</span>
       <span className="evt-group">{groupDisplay(ev, calendars) || '—'}</span>
       <span className={'evt-status status status-' + st.key}>{statusText}</span>
@@ -557,8 +559,9 @@ export default function Schedule() {
         const hay = [
           ev.display_title || ev.title || '',
           ev.subject || '',
+          activityType(ev),
           ev.room || ev.location || '',
-          ev.professor || '',
+          eventPerson(ev),
           ev.group || '',
           ev.year || '',
           groupDisplay(ev, calendars),
@@ -695,7 +698,8 @@ export default function Schedule() {
               [
                 ev.title,
                 ev.display_title,
-                ev.professor,
+                activityType(ev),
+                eventPerson(ev),
                 ev.room,
                 ev.group,
                 calendars[ev.source]?.name
@@ -1316,8 +1320,8 @@ export default function Schedule() {
                     <div className="evt-table">
                       <div className="evt-head" aria-hidden="true">
                         <span>Time</span>
-                        <span>Class</span>
-                        <span>Professor</span>
+                        <span>Event</span>
+                        <span>Person</span>
                         <span>Room</span>
                         <span>Year / Group</span>
                         <span>Status</span>

@@ -12,7 +12,7 @@ and timetable.py. It fixes the historical problems of the old path:
 
 Public API:
     fetch_ics_events(url, from_date, to_date) -> list[dict]
-        Each dict: {start, end, title, location, description}
+        Each dict: {start, end, title, location, description, organizer}
         with naive ISO datetimes in Europe/Bucharest local time.
     FetchError — raised when the URL cannot be fetched/parsed after retries.
 """
@@ -186,12 +186,16 @@ def _parse_with_icalendar(text: str, window_start: datetime,
             end = _to_local_naive(dtend.dt if dtend is not None else None)
             if start is None:
                 continue
+            organizer = getattr(ev.get('ORGANIZER'), 'params', {}).get('CN')
+            if str(ev.get('CLASS', '')).upper() in {'PRIVATE', 'CONFIDENTIAL'}:
+                organizer = None
             out.append({
                 "start": start.isoformat(),
                 "end": end.isoformat() if end else None,
                 "title": str(ev.get("SUMMARY", "") or ""),
                 "location": str(ev.get("LOCATION", "") or ""),
                 "description": str(ev.get("DESCRIPTION", "") or ""),
+                "organizer": str(organizer or ''),
             })
         except Exception as e:  # one malformed VEVENT must not kill the feed
             log.warning("skipping malformed VEVENT: %s", e)
@@ -213,12 +217,16 @@ def _parse_with_ics_lib(text: str, window_start: datetime,
             end_dt = _to_local_naive(end.datetime) if end else None
             if start_dt is None or not (window_start <= start_dt < window_end):
                 continue
+            organizer = getattr(e.organizer, 'common_name', '')
+            if '@' in (organizer or '') or str(e.classification or '').upper() in {'PRIVATE', 'CONFIDENTIAL'}:
+                organizer = ''
             out.append({
                 "start": start_dt.isoformat(),
                 "end": end_dt.isoformat() if end_dt else None,
                 "title": e.name or "",
                 "location": e.location or "",
                 "description": e.description or "",
+                "organizer": organizer or '',
             })
         except Exception as exc:
             log.warning("skipping malformed event (ics lib): %s", exc)

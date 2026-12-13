@@ -26,7 +26,7 @@
     {% else %}
       <table>
         <thead>
-          <tr><th>Date</th><th>Start</th><th>End</th><th>Subject</th><th>Professor</th><th>Location</th></tr>
+          <tr><th>Date</th><th>Start</th><th>End</th><th>Subject</th><th>Person</th><th>Location</th></tr>
         </thead>
         <tbody>
         {% for e in events %}
@@ -35,7 +35,7 @@
             <td>{{ e.start.split('T')[1] if e.start and 'T' in e.start else (e.start or '') }}</td>
             <td>{{ e.end.split('T')[1] if e.end and 'T' in e.end else (e.end or '') }}</td>
             <td>{{ e.subject or e.title }}</td>
-            <td>{{ e.professor }}</td>
+            <td>{{ e.organizer or e.professor }}</td>
             <td>{{ e.location }}</td>
           </tr>
         {% endfor %}

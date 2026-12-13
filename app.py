@@ -776,7 +776,8 @@ def _events_files_fingerprint() -> tuple:
                                 ('events.json', 'calendar_map.json', 'import_complete.txt')]
         inputs += [pathlib.Path('config') / 'room_aliases.json',
                    pathlib.Path('config') / 'building_aliases.json']
-        digest = hashlib.sha256(date.today().isoformat().encode())
+        # Rebuild snapshots created before activity types were removed from titles.
+        digest = hashlib.sha256(f'3:{date.today().isoformat()}'.encode())
         for path in sorted(inputs):
             try:
                 stat = path.stat()
@@ -1385,6 +1386,7 @@ def _extract_calendar_url(url: str, calendar_name: str = None, html_url: str = N
                                  'end': ev.end.isoformat() if ev.end else None,
                                  'title': ev.title or '',
                                  'location': ev.location or '',
+                                 'organizer': getattr(ev, 'organizer', '') or '',
                                  'source': h,
                                  'raw': {}})
                 except Exception:
@@ -2118,6 +2120,7 @@ def _normalized_schedule_events(schedule, _cmap_for_events):
 
 def _build_normalized_schedule_events(schedule, _cmap_for_events):
     from tools.event_parser import parse_event
+    from tools.title_parser import calendar_title_fields, parse_calendar_title
     events = {}
     for room, days in schedule.items():
         for day, evs in days.items():
@@ -2178,7 +2181,16 @@ def _build_normalized_schedule_events(schedule, _cmap_for_events):
                     'group': parsed_group,
                     'group_display': parsed_group or '',
                     'parse_warnings': e.get('parse_warnings') or None,
+                    'reservation': e.get('reservation', False),
+                    'organizer': (e.get('organizer') or '') if e.get('reservation') else '',
                 }
+                if 'reservation' not in e:
+                    meta = _cmap_for_events.get(e.get('source'))
+                    fields = calendar_title_fields(parse_calendar_title(e, meta))
+                    if fields:
+                        if not fields['professor'] and not fields['reservation']:
+                            fields['professor'] = prof
+                        ev.update(fields, title=fields['display_title'], group_display=fields['group'])
                 # resolve color and calendar_name from merged metadata or calendar_map
                 try:
                     # if schedule already had a color (merged), preserve it
@@ -2199,7 +2211,7 @@ def _build_normalized_schedule_events(schedule, _cmap_for_events):
                 # Try to parse group/year from calendar_name or title if parser didn't find it
                 try:
                     from tools.event_parser import parse_group_from_string
-                    if not ev.get('year') and not ev.get('group'):
+                    if not ev['reservation'] and not ev.get('year') and not ev.get('group'):
                         sample = ev.get('calendar_name') or ev.get('title') or ''
                         grp = parse_group_from_string(sample)
                         if grp and isinstance(grp, dict):
@@ -2221,6 +2233,8 @@ def events_json(*, schedule_snapshot=None, for_availability=False):
     Query params: from, to, subject, professor
     Always fetches and stores events for the next 2 months by default.
     """
+    from tools.title_parser import calendar_title_fields, parse_calendar_title
+
     # Import the event parser
     try:
         from tools.event_parser import parse_event, parse_title, parse_location
@@ -2311,6 +2325,9 @@ def events_json(*, schedule_snapshot=None, for_availability=False):
                     'color': '#004080',
                     'manual': True,
                 }
+                fields = calendar_title_fields(parse_calendar_title(me))
+                if fields:
+                    ev_obj.update(fields, title=fields['display_title'], raw_title=me.get('title'))
                 events.append(ev_obj)
             except Exception:
                 continue
@@ -2381,7 +2398,7 @@ def events_json(*, schedule_snapshot=None, for_availability=False):
             except (ValueError, TypeError, KeyError, OverflowError):
                 pass
             return True
-        subject = ' '.join(str(ev.get(k) or '') for k in ('title', 'subject', 'display_title')).lower()
+        subject = ' '.join(str(ev.get(k) or '') for k in ('title', 'subject', 'display_title', 'activity_type')).lower()
         return (not subject_filter or subject_filter in subject) and (
             not professor_filter or professor_filter in str(ev.get('professor') or '').lower()) and (
             not room_filter or room_filter in str(ev.get('room') or '').lower()) and (
@@ -2469,6 +2486,7 @@ def export_room():
                     'title': e.get('title'),
                     'subject': e.get('subject'),
                     'professor': e.get('professor') or '',
+                    'organizer': e.get('organizer') or '',
                     'location': e.get('location') or '',
                 })
 
@@ -2601,6 +2619,7 @@ def departures_view():
     """Departure board style view - shows today's and tomorrow's classes by building."""
     import unicodedata
     from dateutil import parser as dtparser
+    from tools.title_parser import calendar_title_fields, parse_calendar_title
 
     def _normalize_building_code(name: str) -> str:
         """Normalize a building name to a simple ASCII key for comparison.
@@ -2665,12 +2684,12 @@ def departures_view():
     legacy_events = _read_json_cached(str(events_file))
     if legacy_events and isinstance(legacy_events, list):
         # Avoid duplicating events already loaded from schedule_by_room.json:
-        # use (title, start) as a dedup key.
+        # compare the published title before display formatting.
         sched_keys = set()
         for ev in all_events:
-            sched_keys.add((str(ev.get('title', '')), str(ev.get('start') or '')))
+            sched_keys.add((ev.get('source'), ev.get('raw_title') or ev.get('title'), ev.get('start')))
         for ev in legacy_events:
-            key = (str(ev.get('title', '')), str(ev.get('start') or ''))
+            key = (ev.get('source'), ev.get('title'), ev.get('start'))
             if key not in sched_keys:
                 all_events.append(ev)
 
@@ -2694,7 +2713,7 @@ def departures_view():
                     iid = raw.get('ItemId', {}).get('Id') if raw.get('ItemId') else None
             except Exception:
                 iid = None
-            key = iid or (str(ev.get('title','')) + '|' + str(ev.get('start') or ''))
+            key = iid or (ev.get('source'), ev.get('room'), ev.get('raw_title') or ev.get('title'), ev.get('start'))
             if key in seen:
                 continue
             seen.add(key)
@@ -2844,6 +2863,7 @@ def departures_view():
         # Parse title
         title = ev.get('title') or ''
         parsed_title = parse_title(title)
+        fields = calendar_title_fields(parse_calendar_title(ev, _cmap_departures.get(ev.get('source'))))
 
         # Build event info
         event_info = {
@@ -2851,9 +2871,11 @@ def departures_view():
             'end_str': end_str,
             'end_dt': end_dt,
             'time': start_dt.strftime('%H:%M'),
-            'subject': parsed_title.subject,
-            'display_title': parsed_title.display_title,
-            'professor': parsed_title.professor or '',
+            'subject': fields.get('subject', parsed_title.subject),
+            'display_title': fields.get('display_title', parsed_title.display_title),
+            'activity_type': fields.get('activity_type') or '',
+            'professor': fields.get('professor') or ('' if fields.get('reservation') else parsed_title.professor),
+            'organizer': fields.get('organizer') or '',
             'room': room,
             'room_display': room,
             'building_code': building_code,
@@ -3839,6 +3861,7 @@ def frontend_path_legacy(filename):
 def departures_json():
     """Return events for today and tomorrow as JSON for the departures board."""
     from dateutil import parser as dtparser
+    from tools.title_parser import calendar_title_fields, parse_calendar_title
 
     today = date.today()
     tomorrow = today + timedelta(days=1)
@@ -3861,6 +3884,7 @@ def departures_json():
     # Also load from schedule_by_room.json if available (cached)
     schedule_file = pathlib.Path('playwright_captures/schedule_by_room.json')
     schedule = _read_json_cached(str(schedule_file))
+    cmap = _read_json_cached(str(schedule_file.with_name('calendar_map.json'))) or {}
     if schedule and isinstance(schedule, dict):
         for room, days in schedule.items():
             for day, evs in days.items():
@@ -3950,7 +3974,8 @@ def departures_json():
         'Sala 40', 'Room 40', last numeric token). Fall back to the raw
         location trimmed.
         """
-        room = (ev.get('room') or '').strip()
+        meta = cmap.get(ev.get('source')) or {}
+        room = (ev.get('room') or meta.get('room') or '').strip()
         if room:
             return room
         loc = (ev.get('location') or '').strip()
@@ -3998,7 +4023,7 @@ def departures_json():
 
             start = str(ev.get('start') or '').strip()
             loc = _normalize_location_for_key(ev)
-            norm_title = str(ev.get('title') or '').strip().lower()
+            norm_title = str(ev.get('raw_title') or ev.get('title') or '').strip().lower()
             key_start_loc = (start, ev.get('source') or ev.get('building') or '', loc, norm_title)
 
             if key_start_loc in seen_map:
@@ -4022,17 +4047,9 @@ def departures_json():
 
     # Enrich events with calendar_name and parsed group/year when possible
     try:
-        map_path = pathlib.Path('playwright_captures') / 'calendar_map.json'
-        cmap = {}
-        if map_path.exists():
-            try:
-                with open(map_path, 'r', encoding='utf-8') as mf:
-                    cmap = json.load(mf)
-            except Exception:
-                cmap = {}
         # load parser utilities (for group/year, and richer location/title parsing)
         try:
-            from tools.event_parser import parse_group_from_string, parse_event
+            from tools.event_parser import parse_group_from_string, parse_event, parse_location
         except Exception:
             parse_group_from_string = None
             parse_event = None
@@ -4040,8 +4057,10 @@ def departures_json():
         for ev in filtered:
             try:
                 src = ev.get('source')
-                if src and cmap.get(src) and cmap.get(src).get('name'):
-                    ev['calendar_name'] = cmap.get(src).get('name')
+                calendar = cmap.get(src) or {}
+                fields = calendar_title_fields(parse_calendar_title(ev, calendar))
+                if calendar.get('name'):
+                    ev['calendar_name'] = calendar['name']
                 else:
                     ev['calendar_name'] = ev.get('calendar_name') if ev.get('calendar_name') is not None else None
 
@@ -4050,9 +4069,12 @@ def departures_json():
                 if parse_event:
                     try:
                         parsed = parse_event(ev)
-                        # prefer parsed structured values (room/building) when available
-                        ev['room'] = (parsed.get('room') or ev.get('room') or '')
-                        ev['building'] = (parsed.get('building') or ev.get('building') or '')
+                        # The shared schedule and room-calendar metadata take precedence.
+                        parsed_room = parsed.get('room')
+                        if fields.get('reservation'):
+                            parsed_room = parse_location(ev.get('location') or '').get('room')
+                        ev['room'] = ev.get('room') or calendar.get('room') or parsed_room or ''
+                        ev['building'] = ev.get('building') or calendar.get('building') or parsed.get('building') or ''
                         ev['professor'] = (parsed.get('professor') or ev.get('professor') or None)
                         ev['subject'] = (parsed.get('subject') or ev.get('subject') or ev.get('title'))
                         ev['display_title'] = (parsed.get('display_title') or ev.get('display_title') or ev.get('title'))
@@ -4069,8 +4091,15 @@ def departures_json():
                     ev['room'] = ev.get('room') or ''
                     ev['building'] = ev.get('building') or ''
 
+                if fields:
+                    if not fields['professor'] and not fields['reservation']:
+                        fields['professor'] = ev.get('professor') or ''
+                    ev.update(fields, title=fields['display_title'], group_display=fields['group'])
+                else:
+                    ev.pop('organizer', None)
+
                 # parse group/year — fallback to calendar name if parser didn't find it above
-                if not ev.get('year') and not ev.get('group'):
+                if not ev.get('reservation') and not ev.get('year') and not ev.get('group'):
                     sample = ev.get('calendar_name') or ev.get('title') or ''
                     if parse_group_from_string:
                         try:
