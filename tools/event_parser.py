@@ -18,6 +18,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from tools.title_parser import extract_year_group, infer_group_year, matches_group, normalize_group_code
+
 # Prefer the smarter subject/location parser for consistency across pipeline
 parse_subject_title = None  # type: ignore
 parse_subject_location = None  # type: ignore
@@ -334,8 +336,11 @@ def parse_event(event: dict) -> dict:
     result['professor'] = parsed_title.professor
     result['event_type'] = parsed_title.event_type
     result['is_lab'] = parsed_title.is_lab
-    result['year'] = getattr(parsed_title, 'year', None) or ''
-    result['group'] = getattr(parsed_title, 'group', None) or ''
+    # Resolve once from the original subject. The legacy title parser can
+    # mistake a four-digit date for a group before finding its actual label.
+    grp = resolve_group(event.get('raw_title') or title, event.get('calendar_name'),
+                        event.get('year'), event.get('group'), year_inferred=event.get('year_inferred', False))
+    result.update(year=grp['year'], group=grp['group'], year_inferred=grp['year_inferred'])
     result['display_title'] = parsed_title.display_title or parsed_title.subject
     
     # Parsează locația - încearcă mai multe surse
@@ -383,24 +388,6 @@ def parse_event(event: dict) -> dict:
         else:
             # if no clear type, leave empty (don't default to 'lecture')
             et = ''
-
-        # Extract year/group from title and from calendar name if present
-        grp = {'year': '', 'group': '', 'display': ''}
-        try:
-            # try parse_group_from_string on title and on calendar name if available
-            grp = parse_group_from_string(title or '') or grp
-            # If not found in title, try source calendar name if provided in event
-            src_name = ''
-            if isinstance(event.get('source'), str):
-                src_name = event.get('source')
-            elif isinstance(event.get('calendar_name'), str):
-                src_name = event.get('calendar_name')
-            if (not grp.get('year') and src_name):
-                g2 = parse_group_from_string(src_name)
-                if g2 and g2.get('year'):
-                    grp = g2
-        except Exception:
-            pass
 
         # Compose year/group string
         yg = ''
@@ -455,68 +442,47 @@ def parse_event(event: dict) -> dict:
     return result
 
 
+def resolve_group(title='', calendar='', year='', group='', *, year_inferred=False) -> dict[str, str | bool]:
+    """Fill missing fields, keeping a published year ahead of a code-based guess."""
+    year = '' if year_inferred else str(year or '').strip()
+    group = str(group or '').strip()
+    title = str(title or '')
+    title_year, title_group = extract_year_group(title)
+    # Older snapshots could copy a bare calendar year into the group field.
+    if (not year and not title_group and re.fullmatch(r'(?:19|20)\d{2}', group)
+            and re.search(r'\b' + group + r'\b', title)):
+        group = ''
+    if (group and title_group and matches_group(title_group, group)
+            and normalize_group_code(title_group) != normalize_group_code(group)):
+        # Recover a subgroup that an earlier snapshot reduced to its parent.
+        group = title_group
+
+    calendar = str(calendar or '')
+    calendar_year, calendar_group = extract_year_group(calendar) if calendar else ('', '')
+    for text, explicit_year, code in ((title, title_year, title_group), (calendar, calendar_year, calendar_group)):
+        if not code and not group and not explicit_year and not year:
+            # Legacy short labels such as "3A" or "3 A".
+            short = re.fullmatch(r'\s*([1-4])\s*([a-z])\s*', text, re.I)
+            if short:
+                explicit_year = explicit_year or short[1]
+                code = short[2].upper()
+        if not group or not code or matches_group(group, code) or matches_group(code, group):
+            year = year or explicit_year
+            group = group or code
+
+    inferred_year = infer_group_year(group) if not year else ''
+    year = year or inferred_year
+    parts = []
+    if year:
+        parts.append('Year ' + year)
+    if group:
+        parts.append('Group ' + group)
+    return {'year': year, 'group': group, 'display': ' • '.join(parts), 'year_inferred': bool(inferred_year)}
+
+
 def parse_group_from_string(s: str) -> Dict[str, str]:
-    """Extract year and group from a free-form string (calendar name / subject).
-
-    Returns dict: {'year': '3', 'group': 'A', 'display': 'Year 3 • Group A'} or empty strings.
-
-    Recognised patterns (in addition to legacy ones):
-        '3rd year R. Slavescu'    -> year=3
-        '2nd year/30221 R. Potolea' -> year=2, group=30221
-        '1st year, A. Groza'     -> year=1
-    """
-    out = {'year': '', 'group': '', 'display': ''}
-    if not s:
-        return out
-    try:
-        txt = str(s).lower()
-
-        # --- ordinal year: 1st/2nd/3rd/4th year (possibly with /group) ---
-        m = re.search(r'\b([1-4])(?:st|nd|rd|th)\s+year\b', txt)
-        if m:
-            out['year'] = m.group(1)
-            # group attached via slash: "2nd year/30221"
-            mg = re.search(r'\b[1-4](?:st|nd|rd|th)\s+year\s*/\s*(\w+)\b', txt)
-            if mg and not out['group']:
-                out['group'] = mg.group(1).upper()
-
-        # --- plain "year N" ---
-        if not out['year']:
-            m = re.search(r'\byear\s*([1-4])\b', txt)
-            if m:
-                out['year'] = m.group(1)
-
-        # --- Romanian: "grupa A" / "group A" ---
-        m = re.search(r'\bgrup[ai]\s*([a-z0-9]+)\b', txt)
-        if m:
-            out['group'] = m.group(1).upper()
-        m = re.search(r'\bgroup\s*([a-z0-9]+)\b', txt)
-        if m and not out['group']:
-            out['group'] = m.group(1).upper()
-
-        # tokens like '3A' or '3 A'
-        if not out['year']:
-            m = re.search(r'\b([1-4])\s*([a-z])\b', txt)
-            if m:
-                out['year'] = m.group(1)
-                out['group'] = m.group(2).upper()
-
-        # trailing single digit year
-        if not out['year']:
-            m = re.search(r'\b([1-4])\b(?!.*\d)', txt)
-            if m:
-                out['year'] = m.group(1)
-
-        # build display
-        parts = []
-        if out['year']:
-            parts.append('Year ' + out['year'])
-        if out['group']:
-            parts.append('Group ' + out['group'])
-        out['display'] = ' • '.join(parts)
-    except Exception:
-        pass
-    return out
+    fields = resolve_group(s)
+    return {key: fields[key] for key in ('year', 'group', 'display')}
 
 
 # Funcții de compatibilitate cu vechiul API

@@ -52,6 +52,29 @@ def test_event_normalization_cached_per_generation(monkeypatch):
     assert parse.call_count == 1
 
 
+def test_live_departures_deduplicates_before_formatting_reservations(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(app, '_disabled_sources', lambda: set())
+    monkeypatch.setattr(app, 'init_db', lambda: None)
+    monkeypatch.setattr(app, 'list_manual_events_db', list)
+    monkeypatch.setattr(app, 'list_extracurricular_db', list)
+    day = date.today().isoformat()
+    path = tmp_path / 'playwright_captures'
+    title = 'Rezervare sală – Ana Șerban'
+    raw = {'title': title, 'start': f'{day}T08:00:00', 'source': 'room40'}
+    normalized = {**raw, 'title': 'Room reserved', 'raw_title': title,
+                  'reservation': True, 'organizer': 'Ana Șerban', 'subject': 'Room reserved'}
+    atomic_write_json(path / 'events.json', [raw])
+    atomic_write_json(path / 'schedule_by_room.json', {'40': {day: [normalized]}})
+    atomic_write_json(path / 'calendar_map.json', {'room40': {'room': '40', 'name': 'UTCN Sala 40'}})
+
+    response = app.app.test_client().get('/departures.json').get_json()
+    event, = response['events']
+    assert event['display_title'] == 'Room reserved'
+    assert event['room'] == '40'
+    assert event['organizer'] == 'Ana Șerban'
+
+
 def test_cleanup_preserves_bookings_beyond_sixty_days(tmp_path):
     path = tmp_path / 'playwright_captures' / 'events_abcd1234.json'
     future = {'start': (date.today() + timedelta(days=180)).isoformat() + 'T09:00:00', 'title': 'Future'}

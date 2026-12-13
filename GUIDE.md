@@ -14,12 +14,19 @@ Keep this guide with the codebase so operators and new contributors can quickly 
 
 ## User-facing UI
 
-The application exposes two primary public interfaces for end users:
+The public timetable has three views.
 
 - Schedule (calendar): a calendar-like view with Day / Week / Calendar modes. It shows scheduled classes/events grouped by room and time.
+- **Groups** lets you browse the next 60 days of published classes by study year. Select a group or enter a number and choose **View schedule**. You can enter a group even when it has no upcoming classes. Other schedule filters stay in effect.
 - Departures (live board): a short "now & next" type view for building entrances / live changes (useful for transit displays or building live boards).
 
-Main behaviors and controls
+### How the group filter works
+
+The [UTCN CTI timetable](https://cs.utcluj.ro/old/finalizare-studii/csd/pics/orar_sem2/Orar%20sem%201%20CTI%202018-2019_11.10.2018_.pdf#page=4) lists both `30223` and `302210` in Year 2. For these codes, the first three digits identify the series of codes, the fourth digit gives the year and the remaining digits give the group number. Other faculties use different formats. The app keeps the year stated on a class and infers missing years only for recognized formats.
+
+A parent group such as `30223` includes its subgroups. Enter a complete subgroup such as `30223.1`, `30223/1` or `30223-1` to see only that subgroup. Classes labeled only with a year are excluded because they may belong to another program. Remove the group filter to see those classes.
+
+### Main behaviors and controls
 
 - Date range and navigation: Use the UI controls to switch between Day / Week / Calendar modes. The frontend requests `/events.json` with `from` and `to` query parameters for the displayed range. If the frontend does not send date parameters, the backend will return all available schedule events.
 - Search & filters: The schedule UI supports text search and colored calendars legend. Search affects displayed events.
@@ -27,6 +34,29 @@ Main behaviors and controls
 - Refresh: The UI periodically refreshes events. The live board refresh interval is configured to 5 minutes.
 
 If you are an end user, nothing special is required; just visit the public site and use the controls.
+
+### Event titles and room reservations
+
+Use the same subject format in Outlook and Teams for classes:
+
+`Denumire disciplină (tip activitate) – an studiu[/grupă] – cadru didactic`
+
+For example, `Baze de date (laborator) – anul II/30221 – Ana Popescu`.
+The group is optional. Timetable uses the subject as the title and displays the
+activity type, year, group and lecturer separately. Older title formats
+continue to work.
+
+For a room-only booking with an editable subject, use `Rezervare sală – Nume Prenume`
+or `Room reserved – Name`. Timetable shows **Room reserved** and puts the name in
+the organizer field. A generic reservation from a Teams panel also appears as
+**Room reserved** when the feed publishes a recognizable reservation subject.
+If the feed provides an organizer display name, Timetable can show it when it
+identifies a person. A room account or a missing organizer leaves the field empty.
+
+To keep the academic subject in the calendar published by Exchange, the resource
+mailbox needs `DeleteSubject` and `AddOrganizerToSubject` set to `False`. If the
+published subject instead matches the organizer's name on a room calendar,
+Timetable displays it as a reservation with the organizer in the person field.
 
 ## Admin interface (what admins can do)
 
@@ -141,6 +171,7 @@ Below are the most important HTTP endpoints, their parameters, behavior and note
       - `subject` — substring filter applied to title/subject/display_title.
       - `professor` — substring filter for professor name.
       - `room` — substring filter for room/building tokens.
+      - `group` — exact group code, including its subgroups. For example, `group=30221` excludes `302210`. A full subgroup code selects only that subgroup and accepts `.`, `/` or `-` as its separator.
    - Important behavior:
       - The server will call `ensure_schedule()` which attempts to (re)build `playwright_captures/schedule_by_room.json` if needed. `ensure_schedule()` builds a ±60-day window by default.
       - Date filtering is only applied when `from` or `to` query parameters are explicitly provided. If neither is present the endpoint returns all schedule events (letting the frontend pick a slice). This prevents accidental empty responses when the scheduled semester is outside today's window.

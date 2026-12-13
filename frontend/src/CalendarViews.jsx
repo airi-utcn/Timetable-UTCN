@@ -6,7 +6,10 @@ import {
   formatHM,
   roomDisplay,
   groupDisplay,
+  eventPerson,
+  eventAccent,
   activityType,
+  typeChipClass,
   TYPE_LABELS,
   eventStatus
 } from './lib'
@@ -88,6 +91,7 @@ export const AgendaCard = React.memo(function AgendaCard({
 }) {
   const status = eventStatus(ev, now),
     type = activityType(ev),
+    person = eventPerson(ev),
     trust = freshness(calendars[ev.source], now)
   return (
     <button
@@ -97,7 +101,7 @@ export const AgendaCard = React.memo(function AgendaCard({
         (status.key === 'finished' ? 'past' : '')
       }
       onClick={() => onDetails(ev)}
-      style={{ '--event-color': ev.color || 'var(--accent)' }}
+      style={{ '--event-color': eventAccent(ev, type) }}
     >
       <span className="agenda-time">
         <time dateTime={ev.start}>{formatHM(ev.start)}</time>
@@ -108,10 +112,10 @@ export const AgendaCard = React.memo(function AgendaCard({
           {ev.display_title || ev.title || 'Untitled class'}
         </span>
         <span className="agenda-meta">
-          {ev.professor && (
+          {person && (
             <span>
               <Icon name="person" size={14} />
-              {ev.professor}
+              {person}
             </span>
           )}
           <span className="agenda-room">
@@ -123,7 +127,7 @@ export const AgendaCard = React.memo(function AgendaCard({
           )}
         </span>
         <span className="agenda-tags">
-          {type && <span>{TYPE_LABELS[type]}</span>}
+          {type && <span className={typeChipClass(type)}>{TYPE_LABELS[type]}</span>}
           <span className={'data-state ' + trust.key}>{trust.text}</span>
         </span>
       </span>
@@ -260,6 +264,7 @@ export function WeekGrid({ days, grouped, calendars, now, onDetails, onDay }) {
                 .map((item, j) => {
                   const { ev } = item,
                     type = activityType(ev),
+                    person = eventPerson(ev),
                     trust = freshness(calendars[ev.source], now)
                   return (
                     <button
@@ -270,9 +275,9 @@ export function WeekGrid({ days, grouped, calendars, now, onDetails, onDay }) {
                           ? 'current'
                           : '')
                       }
-                      title={`${ev.display_title || ev.title} · ${formatHM(ev.start)}–${formatHM(ev.end)} · ${ev.professor || ''} · ${roomDisplay(ev)} · ${trust.text}`}
+                      title={`${ev.display_title || ev.title} · ${formatHM(ev.start)}–${formatHM(ev.end)} · ${person} · ${roomDisplay(ev)} · ${trust.text}`}
                       style={{
-                        '--event-color': ev.color || 'var(--accent)',
+                        '--event-color': eventAccent(ev, type),
                         ...(!dense
                           ? {
                               top: (item.start - startHour * 60) * 1.2,
@@ -297,7 +302,7 @@ export function WeekGrid({ days, grouped, calendars, now, onDetails, onDay }) {
                         {roomDisplay(ev)}
                         {type ? ' · ' + TYPE_LABELS[type] : ''}
                       </span>
-                      {ev.professor && <span>{ev.professor}</span>}
+                      {person && <span>{person}</span>}
                       <small className={'data-state ' + trust.key}>
                         {trust.key === 'fresh' ? 'Verified' : trust.text}
                       </small>

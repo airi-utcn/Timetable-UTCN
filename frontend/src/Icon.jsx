@@ -59,6 +59,12 @@ const paths = {
       <path d="M4 21v-2a8 8 0 0 1 16 0v2" />
     </>
   ),
+  groups: (
+    <>
+      <circle cx="9" cy="8" r="3.5" />
+      <path d="M2 20v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1M16 5a3 3 0 0 1 0 6m2 3a5 5 0 0 1 4 5v1" />
+    </>
+  ),
   info: (
     <>
       <circle cx="12" cy="12" r="9" />

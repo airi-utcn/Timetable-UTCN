@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react'
 import Icon from './Icon'
+import { buildingLabel } from './lib'
 import { roomAvailability } from './schedule-preferences'
 
 const localTime = (date) => {
@@ -157,7 +158,7 @@ export default function RoomAvailability({ favorites = [] }) {
               >
                 <option value="">All buildings</option>
                 {buildings.map((b) => (
-                  <option key={b}>{b}</option>
+                  <option key={b} value={b}>{buildingLabel(b)}</option>
                 ))}
               </select>
             </label>
@@ -196,7 +197,7 @@ export default function RoomAvailability({ favorites = [] }) {
                 <span className="room-result-name">
                   <Icon name="room" size={17} />
                   <strong>{r.room}</strong>
-                  <span>{r.building}</span>
+                  <span>{buildingLabel(r.building)}</span>
                   {r.sources.some((source) => favorites.includes(source)) && (
                     <Icon name="star" size={14} />
                   )}
