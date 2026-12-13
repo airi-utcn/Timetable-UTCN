@@ -156,6 +156,22 @@ def test_custom_host_cannot_resolve_to_private_ip(monkeypatch):
         validate_calendar_url('https://calendar.example.org/', resolve=True)
 
 
+def test_calendar_host_is_resolved_on_first_lookup_even_at_startup(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from tools import calendar_security
+
+    lookup = Mock(return_value=[(2, 1, 6, '', ('8.8.8.8', 443))])
+    monkeypatch.setattr(calendar_security, '_dns_cache', {})
+    monkeypatch.setattr(calendar_security, 'time', SimpleNamespace(monotonic=lambda: 1.0))
+    monkeypatch.setattr(calendar_security.socket, 'getaddrinfo', lookup)
+
+    url = 'https://outlook.office365.com/calendar.ics'
+    assert validate_calendar_url(url, resolve=True) == url
+    assert validate_calendar_url(url, resolve=True) == url
+    lookup.assert_called_once()
+
+
 def test_invalid_csv_does_not_replace_existing_data(client, auth):
     from io import BytesIO
     response = client.post('/admin/upload_rooms_publisher', headers=auth, data={

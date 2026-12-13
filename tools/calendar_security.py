@@ -52,8 +52,8 @@ def validate_calendar_url(url, *, browser_resource=False, resolve=False):
     if resolve:
         now = time.monotonic()
         with _dns_lock:
-            checked = _dns_cache.get(host, 0)
-        if now - checked >= 30:
+            checked = _dns_cache.get(host)
+        if checked is None or now - checked >= 30:
             try:
                 addresses = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
                 if not addresses or any(not ipaddress.ip_address(a[4][0]).is_global for a in addresses):
