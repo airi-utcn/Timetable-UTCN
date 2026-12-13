@@ -1,4 +1,5 @@
 import Icon from './Icon'
+import Groups, { indexGroups } from './Groups'
 import { MiniCalendar, DailyAgenda, WeekGrid } from './CalendarViews'
 import EventDetails from './EventDetails'
 import RoomAvailability from './RoomAvailability'
@@ -18,7 +19,10 @@ import {
   activityType,
   TYPE_LABELS,
   typeChipClass,
+  groupCode,
   groupDisplay,
+  groupYear,
+  matchesGroup,
   roomDisplay,
   progressPct,
   displayCalendarName
@@ -109,7 +113,7 @@ const ScheduleRow = React.memo(function ScheduleRow({
   )
 })
 
-export default function Schedule() {
+export default function Schedule({ showGroups = false, onShowSchedule }) {
   const initialRef = useRef(null)
   if (!initialRef.current) {
     const parsed = initialSchedule()
@@ -172,7 +176,7 @@ export default function Schedule() {
     return () => media?.removeEventListener('change', resize)
   }, [])
   useEffect(() => {
-    if (!compact || !sidebarOpen) return
+    if (showGroups || !compact || !sidebarOpen) return
     const previous = document.activeElement
     const overflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
@@ -199,7 +203,7 @@ export default function Schedule() {
       document.removeEventListener('keydown', trap)
       previous?.focus?.()
     }
-  }, [compact, sidebarOpen])
+  }, [compact, sidebarOpen, showGroups])
   useEffect(() => {
     const shortcut = (e) => {
       if (
@@ -229,12 +233,18 @@ export default function Schedule() {
 
   const [events, setEvents] = useState([])
   const [allEvents, setAllEvents] = useState([]) // 2-month window cache
+  const [lookaheadError, setLookaheadError] = useState(false)
+  const groups = useMemo(() => indexGroups(allEvents), [allEvents])
   const [calendars, setCalendars] = useState({})
   const [enabledCalendars, setEnabledCalendars] = useState({})
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [calendarError, setCalendarError] = useState(false)
   const [filters, setFilters] = useState(initial.filters)
+  const selectedYear = groups.get(groupCode(filters.group)) || groupYear(filters.group)
+  useEffect(() => {
+    setShareUrl('')
+  }, [filters.group])
   const [searchQuery, setSearchQuery] = useState(initial.search)
   const [searchSuggestions, setSearchSuggestions] = useState([])
   const [showSuggestions, setShowSuggestions] = useState(false)
@@ -431,6 +441,7 @@ export default function Schedule() {
           const allRes = await fetch('/events.json?' + allParams.toString(), {
             signal: ctrl.signal
           })
+          if (!ctrl.signal.aborted) setLookaheadError(!allRes.ok)
           if (allRes.ok) {
             const allData = await allRes.json()
             allEvts = Array.isArray(allData) ? allData : []
@@ -550,6 +561,7 @@ export default function Schedule() {
     return events.filter((ev) => {
       const start = ev.start?.split('T')[0]
       if (!start || start < from || start > to) return false
+      if (filters.group && !matchesGroup(ev.group, filters.group)) return false
       const source = ev.source || 'default'
       if (enabledCalendars[source] === false) return false
       if (searchQuery) {
@@ -572,6 +584,7 @@ export default function Schedule() {
     })
   }, [
     events,
+    filters.group,
     enabledCalendars,
     searchQuery,
     calendars,
@@ -703,13 +716,13 @@ export default function Schedule() {
                 .join(' ')
                 .toLowerCase()
                 .includes(searchQuery.toLowerCase())) &&
-            Object.entries(filters).every(
-              ([key, value]) =>
-                !value ||
-                String(ev[key] || '')
-                  .toLowerCase()
-                  .includes(value.toLowerCase())
-            )
+            Object.entries(filters).every(([key, value]) => {
+              if (!value) return true
+              if (key === 'group') return matchesGroup(ev.group, value)
+              return String(ev[key] || '')
+                .toLowerCase()
+                .includes(value.toLowerCase())
+            })
         )
       ),
     [
@@ -721,6 +734,22 @@ export default function Schedule() {
       findNearestDayWithEvents
     ]
   )
+
+  if (showGroups) {
+    return (
+      <Groups
+        groups={groups}
+        current={filters.group}
+        loading={loading}
+        error={error || lookaheadError}
+        onApply={(group) => {
+          setFilters((prev) => ({ ...prev, group }))
+          setAdvancedOpen(false)
+          onShowSchedule()
+        }}
+      />
+    )
+  }
 
   return (
     <div
@@ -1131,6 +1160,7 @@ export default function Schedule() {
                     onClick={() => setFilters((f) => ({ ...f, [key]: '' }))}
                   >
                     {key}: {value}
+                    {key === 'group' && selectedYear && ' · Year ' + selectedYear}
                     <Icon name="close" size={12} />
                   </button>
                 ))}

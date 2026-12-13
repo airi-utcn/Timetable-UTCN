@@ -70,15 +70,51 @@ _PAREN_RE = re.compile(r'\(\s*([^()]{1,40}?)\s*\)')
 _ORDINAL_YEAR_RE = re.compile(
     r'\b([1-6])\s*(?:st|nd|rd|th)?\s*year\b', re.IGNORECASE)
 _YEAR_N_RE = re.compile(r'\byear\s*[:\-]?\s*([1-6])\b', re.IGNORECASE)
-_AN_RE = re.compile(r'\ban(?:ul)?\s*[:\-]?\s*([1-6]|i{1,3}v?|vi?)\b', re.IGNORECASE)
+_AN_RE = re.compile(r'\ban(?!i\b)(?:ul)?\s*[:\-]?\s*([1-6]|i{1,3}v?|vi?)\b', re.IGNORECASE)
 
-# group attached to year via slash: "2nd year/30221", "an 2 / 30221"
+# Allow short letter labels and numbered groups without treating the word
+# after "group" in ordinary prose (e.g. "group project") as a code.
+_GROUP_LABEL = r'(?:grup[aăei]?|gr\.|group)(?=\d|[\s:-])\s*[:\-]?\s*'
+_GROUP_VALUE = r'([a-z]*\d[a-z0-9]*|[a-z]{1,3})\b'
+_GROUP_RE = re.compile(r'\b' + _GROUP_LABEL + _GROUP_VALUE, re.I)
 _YEAR_GROUP_RE = re.compile(
-    r'\b(?:[1-6]\s*(?:st|nd|rd|th)?\s*year|an(?:ul)?\s*(?:[1-6]|i{1,3}v?|vi?))\s*/\s*([A-Za-z0-9]+)\b',
-    re.IGNORECASE)
-_GRUPA_RE = re.compile(r'\bgrup[ae]?\s*[:\-]?\s*([A-Za-z0-9]+)\b', re.IGNORECASE)
-_GROUP_EN_RE = re.compile(r'\bgroup\s*[:\-]?\s*([A-Za-z0-9]+)\b', re.IGNORECASE)
-_BARE_GROUP_RE = re.compile(r'(?:^|[\s,/])(\d{4,6})(?=[\s,/]|$)')
+    r'\b(?:[1-6]\s*(?:st|nd|rd|th)?\s*year|an(?:ul)?\s*(?:[1-6]|i{1,3}v?|vi?))\s*/\s*'
+    + '(?:' + _GROUP_LABEL + ')?' + _GROUP_VALUE, re.I)
+_NON_GROUP_RE = re.compile(
+    r'\b(?:room|sala|sală)\s*[:#-]?\s*[a-z]*\d+[a-z]?\b'
+    r'|\b(?:19|20)\d{2}\s*[-/]\s*(?:(?:19|20)\d{2}|\d{1,2}[-/]\d{1,2})\b', re.I)
+# CTI examples: 302 | 2 | 3 and 302 | 2 | 10. Other prefixes in the
+# imported room calendars use a two-digit prefix (e.g. 23 | 4 | 11).
+_GROUP_CODE = r'(?:30[1-4]|314|2[0-4]|38)([1-4])[1-9][0-9]?'
+_BARE_GROUP_RE = re.compile(r'\b(' + _GROUP_CODE + r')(?=\b|_)')
+
+
+def infer_group_year(group: str) -> str:
+    """Only decode known formats. A subgroup suffix does not change the year."""
+    match = re.fullmatch(_GROUP_CODE + r'(?:[./-][1-9])?', str(group or '').strip())
+    return match.group(1) if match else ''
+
+
+def extract_year_group(text: str) -> tuple[str, str]:
+    """Read explicit metadata and recognizable group codes from a title or calendar."""
+    text = _NON_GROUP_RE.sub(' ', text)
+    year = _ORDINAL_YEAR_RE.search(text) or _YEAR_N_RE.search(text) or _AN_RE.search(text)
+    group = _YEAR_GROUP_RE.search(text) or _GROUP_RE.search(text)
+    if not group:
+        # A 20xx number can be a date. Require academic context next to it.
+        for candidate in _BARE_GROUP_RE.finditer(text):
+            if (not re.fullmatch(r'20\d\d', candidate[1]) or year or
+                    re.search(r'\b(?:lab|laborator|laboratory|seminar|curs|lecture)\b[\s)-]*$',
+                              text[:candidate.start()], re.I)):
+                group = candidate
+                break
+    if not group:
+        # Preserve numeric labels from other faculties following an activity.
+        for activity in _PAREN_RE.finditer(text):
+            if activity[1].strip().lower() in ACTIVITY_TYPE_SYNONYMS:
+                group = re.search(r'\b(\d{5,6})\b', text[activity.end():])
+                break
+    return (_normalize_year(year[1]) if year else '', group[1] if group else '')
 
 # professor name heuristics: "R. Slavescu", "A. D. Popescu", "Rodica Potolea"
 _NAME_RES = [
@@ -227,29 +263,9 @@ def _parse(title: str) -> ParsedTitle:
 
     rest = (rest or '').strip(' ,;-–—')
 
-    # 3) study year
-    year = ''
-    m = _ORDINAL_YEAR_RE.search(rest) or _YEAR_N_RE.search(rest)
-    if m:
-        year = _normalize_year(m.group(1))
-    else:
-        m = _AN_RE.search(rest)
-        if m:
-            year = _normalize_year(m.group(1))
-    result.study_year = year
-
-    # 4) group: "year/30221" form first, then explicit grupa/group, then bare code
-    mg = _YEAR_GROUP_RE.search(rest)
-    if mg:
-        result.group = mg.group(1)
-    else:
-        mg = _GRUPA_RE.search(rest) or _GROUP_EN_RE.search(rest)
-        if mg:
-            result.group = mg.group(1)
-        else:
-            mg = _BARE_GROUP_RE.search(rest)
-            if mg:
-                result.group = mg.group(1)
+    # 3–4) Group codes can also occur before the activity or in a plain title.
+    year, result.group = extract_year_group(text)
+    result.study_year = year or infer_group_year(result.group)
 
     # 5) professor: clean year/group tokens out of the trailing text
     clean = rest
@@ -257,10 +273,10 @@ def _parse(title: str) -> ParsedTitle:
     clean = _ORDINAL_YEAR_RE.sub(' ', clean)
     clean = _YEAR_N_RE.sub(' ', clean)
     clean = _AN_RE.sub(' ', clean)
-    clean = _GRUPA_RE.sub(' ', clean)
-    clean = _GROUP_EN_RE.sub(' ', clean)
+    clean = _GROUP_RE.sub(' ', clean)
     if result.group:
-        clean = re.sub(r'(?:^|[\s,/])' + re.escape(result.group) + r'(?=[\s,/]|$)', ' ', clean)
+        clean = re.sub(r'\b' + re.escape(result.group) + r'\b', ' ', clean)
+        clean = re.sub(r'^\s*[./-]\s*\d\b', ' ', clean)
     clean = re.sub(r'[,/]+', ' ', clean)
     clean = re.sub(r'\s*[-–—]\s*', ' ', clean)
     clean = re.sub(r'\s+', ' ', clean).strip()

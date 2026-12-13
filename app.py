@@ -2116,6 +2116,13 @@ def _normalized_schedule_events(schedule, _cmap_for_events):
         return events
 
 
+def _fill_event_group(event):
+    from tools.event_parser import resolve_group
+    info = resolve_group(event.get('raw_title') or event.get('title'),
+                         event.get('calendar_name'), event.get('year'), event.get('group'))
+    event.update(year=info['year'], group=info['group'], group_display=info['display'])
+
+
 def _build_normalized_schedule_events(schedule, _cmap_for_events):
     from tools.event_parser import parse_event
     events = {}
@@ -2173,7 +2180,7 @@ def _build_normalized_schedule_events(schedule, _cmap_for_events):
                     'location': location,
                     'color': None,
                     'source': e.get('source') if isinstance(e, dict) else None,
-                    'calendar_name': None,
+                    'calendar_name': e.get('calendar_name'),
                     'year': parsed_year,
                     'group': parsed_group,
                     'group_display': parsed_group or '',
@@ -2196,19 +2203,7 @@ def _build_normalized_schedule_events(schedule, _cmap_for_events):
                     # ignore any errors resolving calendar metadata
                     pass
 
-                # Try to parse group/year from calendar_name or title if parser didn't find it
-                try:
-                    from tools.event_parser import parse_group_from_string
-                    if not ev.get('year') and not ev.get('group'):
-                        sample = ev.get('calendar_name') or ev.get('title') or ''
-                        grp = parse_group_from_string(sample)
-                        if grp and isinstance(grp, dict):
-                            ev['year'] = grp.get('year', '')
-                            ev['group'] = grp.get('group', '')
-                            ev['group_display'] = grp.get('display', '')
-                except Exception:
-                    pass
-
+                _fill_event_group(ev)
                 events.setdefault(day, []).append(ev)
 
     return events
@@ -2218,7 +2213,7 @@ def _build_normalized_schedule_events(schedule, _cmap_for_events):
 def events_json(*, schedule_snapshot=None, for_availability=False):
     """Return flattened events for FullCalendar or API clients.
 
-    Query params: from, to, subject, professor
+    Query params: from, to, subject, professor, room, group
     Always fetches and stores events for the next 2 months by default.
     """
     # Import the event parser
@@ -2311,6 +2306,7 @@ def events_json(*, schedule_snapshot=None, for_availability=False):
                     'color': '#004080',
                     'manual': True,
                 }
+                _fill_event_group(ev_obj)
                 events.append(ev_obj)
             except Exception:
                 continue
@@ -2358,6 +2354,7 @@ def events_json(*, schedule_snapshot=None, for_availability=False):
                 'color': '#7c3aed',  # purple for extracurricular
                 'extracurricular': True,
             }
+            _fill_event_group(ev_obj)
             events.append(ev_obj)
     except Exception:
         if for_availability:
@@ -2381,11 +2378,15 @@ def events_json(*, schedule_snapshot=None, for_availability=False):
             except (ValueError, TypeError, KeyError, OverflowError):
                 pass
             return True
+        if group_filter:
+            code = str(ev.get('group') or '').strip().lower()
+            # Include subgroups but keep 30221 distinct from 302210.
+            if code != group_filter and re.sub(r'[./-][1-9]$', '', code) != group_filter:
+                return False
         subject = ' '.join(str(ev.get(k) or '') for k in ('title', 'subject', 'display_title')).lower()
         return (not subject_filter or subject_filter in subject) and (
             not professor_filter or professor_filter in str(ev.get('professor') or '').lower()) and (
-            not room_filter or room_filter in str(ev.get('room') or '').lower()) and (
-            not group_filter or group_filter in str(ev.get('group') or '').lower())
+            not room_filter or room_filter in str(ev.get('room') or '').lower())
     return jsonify([ev for ev in events if matches(ev)])
 
 
@@ -4032,9 +4033,8 @@ def departures_json():
                 cmap = {}
         # load parser utilities (for group/year, and richer location/title parsing)
         try:
-            from tools.event_parser import parse_group_from_string, parse_event
+            from tools.event_parser import parse_event
         except Exception:
-            parse_group_from_string = None
             parse_event = None
 
         for ev in filtered:
@@ -4069,28 +4069,7 @@ def departures_json():
                     ev['room'] = ev.get('room') or ''
                     ev['building'] = ev.get('building') or ''
 
-                # parse group/year — fallback to calendar name if parser didn't find it above
-                if not ev.get('year') and not ev.get('group'):
-                    sample = ev.get('calendar_name') or ev.get('title') or ''
-                    if parse_group_from_string:
-                        try:
-                            grp = parse_group_from_string(sample)
-                            if grp and isinstance(grp, dict):
-                                ev['year'] = grp.get('year', '')
-                                ev['group'] = grp.get('group', '')
-                                ev['group_display'] = grp.get('display', '')
-                            else:
-                                ev.setdefault('year', '')
-                                ev.setdefault('group', '')
-                                ev.setdefault('group_display', '')
-                        except Exception:
-                            ev.setdefault('year', '')
-                            ev.setdefault('group', '')
-                            ev.setdefault('group_display', '')
-                    else:
-                        ev.setdefault('year', '')
-                        ev.setdefault('group', '')
-                        ev.setdefault('group_display', '')
+                _fill_event_group(ev)
             except Exception:
                 # tolerate per-event failures
                 ev['calendar_name'] = ev.get('calendar_name') if ev.get('calendar_name') is not None else None

@@ -197,20 +197,40 @@ export function parseRoomFromLocation(loc) {
   return ''
 }
 
+export function groupCode(value) {
+  return String(value || '').trim().toUpperCase().replace(/^(\d{4,6})[./-][1-9]$/, '$1')
+}
+
+// Keep in sync with tools/title_parser.py. The final group number can have two digits.
+export function groupYear(value) {
+  return groupCode(value).match(/^(?:30[1-4]|314|2[0-4]|38)([1-4])[1-9][0-9]?$/)?.[1] || ''
+}
+
+export function matchesGroup(value, filter) {
+  const query = String(filter || '').trim().toUpperCase()
+  return !query || groupCode(value) === query || String(value || '').trim().toUpperCase() === query
+}
+
 export function parseGroupFromString(s) {
   if (!s) return ''
   try {
     const l = s.toString().toLowerCase()
+      .replace(/\b(?:room|sala|sală)\s*[:#-]?\s*[a-z]*\d+[a-z]?\b/g, ' ')
+      .replace(/\b(?:19|20)\d{2}\s*[-/]\s*(?:(?:19|20)\d{2}|\d{1,2}[-/]\d{1,2})\b/g, ' ')
     let year = null
     let grp = null
-    let m = l.match(/\ban(?:ul)?\s*(?:[:\-]?\s*)?(\d)\b/) || l.match(/\byear\s*(\d)\b/) || l.match(/\b(\d)(?:st|nd|rd|th)\s+year\b/)
-    if (m) year = m[1]
-    m = l.match(/\bseri[ae]\s*([a-z0-9]+)\b/) || l.match(/\bgrup[ai]\s*([a-z0-9]+)\b/) || l.match(/\bgroup\s*([a-z0-9]+)\b/)
+    const roman = { i: '1', ii: '2', iii: '3', iv: '4', v: '5', vi: '6' }
+    let m = l.match(/\ban(?!i\b)(?:ul)?\s*[:-]?\s*([1-6]|i{1,3}|iv|vi?)\b/) ||
+      l.match(/\byear\s*[:-]?\s*([1-6])\b/) || l.match(/\b([1-6])(?:st|nd|rd|th)?\s*year\b/)
+    if (m) year = roman[m[1]] || m[1]
+    m = l.match(/\b(?:grup[aăei]?|gr\.|group)(?=\d|[\s:-])\s*[:-]?\s*([a-z]*\d[a-z0-9]*|[a-z]{1,3})\b/) ||
+      l.match(/\bseri[ae]\s*([a-z0-9]+)\b/)
     if (m) grp = m[1].toUpperCase()
     if (!grp) {
-      m = l.match(/\byear\s*\/\s*(\d{4,6})\b/) || l.match(/[\s/](\d{5})\b/)
+      m = l.match(/\byear\s*\/\s*(\d{4,6})\b/) || l.match(/\b(\d{5,6})\b/)
       if (m) grp = m[1]
     }
+    year = year || groupYear(grp)
     if (year && grp) return `Year ${year} • ${grp}`
     if (year) return `Year ${year}`
     if (grp) return `Group ${grp}`
@@ -219,12 +239,13 @@ export function parseGroupFromString(s) {
 }
 
 export function groupDisplay(ev, calendars = {}) {
-  if (ev.year && ev.group) return `Year ${ev.year} • ${ev.group}`
+  const year = ev.year || groupYear(ev.group)
+  if (year && ev.group) return `Year ${year} • ${ev.group}`
   if (ev.year) return `Year ${ev.year}`
   if (ev.group) return `Group ${ev.group}`
   if (ev.group_display) return ev.group_display
   const calName = (calendars[ev.source] && calendars[ev.source].name) || ev.calendar_name || ''
-  return parseGroupFromString(calName || ev.subject || ev.title) || ''
+  return parseGroupFromString(ev.raw_title || ev.title) || parseGroupFromString(calName) || parseGroupFromString(ev.subject)
 }
 
 export function roomDisplay(ev) {
