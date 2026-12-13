@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   eventStatus, activityType, groupDisplay, roomDisplay,
-  normalizeBuilding, formatHM, localDateStr, addLocalDays, progressPct, displayCalendarName,
+  buildingLabel, normalizeBuilding, formatHM, localDateStr, addLocalDays, progressPct, displayCalendarName,
 } from '../lib'
 
 describe('eventStatus', () => {
@@ -86,6 +86,12 @@ describe('groupDisplay / roomDisplay', () => {
 })
 
 describe('normalizeBuilding', () => {
+  it('uses AIRI as the label for both published names', () => {
+    expect(buildingLabel('airi')).toBe('AIRI')
+    expect(buildingLabel('UTCN AIRI')).toBe('AIRI')
+    expect(buildingLabel('UTCN AIRI - Artificial Intelligence Research Institute')).toBe('AIRI')
+    expect(normalizeBuilding('AIRI', '')).toBe('UTCN AIRI')
+  })
   it('detects BT from room hints', () => {
     expect(normalizeBuilding('Baritiu', 'BT101')).toBe('BT Electro Cluj')
   })

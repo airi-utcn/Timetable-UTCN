@@ -2861,6 +2861,8 @@ def departures_view():
 
         building_name = building_name or 'Other'
         building_code = _normalize_building_code(building_name) if building_name else 'other'
+        if building_code in {'utcn airi', 'utcn airi - artificial intelligence research institute'}:
+            building_name = 'AIRI'
 
         # Filter by building if selected
         if selected_building and building_code != selected_building:

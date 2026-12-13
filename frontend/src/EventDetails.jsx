@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import Icon from './Icon'
 import {
+  buildingLabel,
   roomDisplay,
   groupDisplay,
   formatHM,
@@ -49,7 +50,7 @@ export default function EventDetails({ event, calendars, onClose }) {
     [personLabel, eventPerson(event) || 'Not provided'],
     ...(!event.reservation ? [['Year / group', groupDisplay(event, calendars) || 'Not provided']] : []),
     ['Room', roomDisplay(event)],
-    ['Building', event.building || calendar?.building || 'Not provided']
+    ['Building', buildingLabel(event.building || calendar?.building) || 'Not provided']
   ]
   return (
     <dialog

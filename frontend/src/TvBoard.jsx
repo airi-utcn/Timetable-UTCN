@@ -2,7 +2,7 @@ import logoLight from './assets/utcn-logo-light.svg'
 import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react'
 import TvBuildingPicker, { remoteKey } from './TvBuildingPicker'
 import {
-  CANONICAL_BUILDINGS, normalizeBuilding,
+  CANONICAL_BUILDINGS, buildingLabel, normalizeBuilding,
   formatHM, localDateStr, addLocalDays, eventStatus, activityType, TYPE_LABELS,
   typeChipClass, eventAccent, eventPerson, groupDisplay, roomDisplay, progressPct,
 } from './lib'
@@ -22,7 +22,7 @@ function cardsThatFit(list) {
 function readBuildingParam() {
   try {
     const building = new URLSearchParams(window.location.search).get('building')
-    return CANONICAL_BUILDINGS.includes(building) ? building : ''
+    return CANONICAL_BUILDINGS.find(b => b === building || buildingLabel(b) === building) || ''
   } catch (e) { return '' }
 }
 

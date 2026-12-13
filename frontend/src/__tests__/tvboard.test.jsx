@@ -117,7 +117,7 @@ describe('TvBoard with data', () => {
     vi.setSystemTime(new Date(2026, 11, 10, 14))
     const events = [
       { title: 'Rectorat class', building: 'Rectorat', start: todayAt(13), end: todayAt(15) },
-      { title: 'AIRI class', building: 'UTCN AIRI', start: todayAt(13), end: todayAt(15) },
+      { title: 'Baia Mare class', building: 'CUNBM BABES', start: todayAt(13), end: todayAt(15) },
     ]
     global.fetch = vi.fn(url => okJson(String(url).includes('/events.json') ? events : {}))
 
@@ -129,19 +129,42 @@ describe('TvBoard with data', () => {
     fireEvent.keyDown(trigger, { keyCode: 13 })
     const list = screen.getByRole('listbox', { name: 'Building' })
     expect(document.activeElement).toBe(within(list).getByRole('option', { name: 'All buildings' }))
+    expect(within(list).getAllByRole('option').slice(0, 3).map(option => option.textContent))
+      .toEqual(['All buildings', 'Rectorat', 'AIRI'])
 
     for (const building of CANONICAL_BUILDINGS) {
       fireEvent.keyDown(document.activeElement, { keyCode: 40 })
       expect(document.activeElement.value).toBe(building)
     }
     expect(screen.getByText('Rectorat class')).toBeTruthy()
+    expect(document.activeElement).toBe(within(list).getByRole('option', { name: 'CUNBM BABES (Baia Mare)' }))
 
     fireEvent.keyDown(document.activeElement, { keyCode: 13 })
     expect(screen.queryByRole('listbox')).toBeNull()
     expect(document.activeElement).toBe(trigger)
-    expect(screen.getByRole('button', { name: 'Building UTCN AIRI' })).toBe(trigger)
-    expect(screen.getByText('AIRI class')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Building CUNBM BABES (Baia Mare)' })).toBe(trigger)
+    expect(screen.getByText('Baia Mare class')).toBeTruthy()
     expect(screen.queryByText('Rectorat class')).toBeNull()
+  })
+
+  it.each(['AIRI', 'UTCN AIRI'])('accepts a pinned %s link and displays AIRI', async (building) => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 10, 14))
+    const events = [
+      { title: 'Rectorat class', building: 'Rectorat', start: todayAt(13), end: todayAt(15) },
+      { title: 'AIRI class', building: 'UTCN AIRI - Artificial Intelligence Research Institute', start: todayAt(13), end: todayAt(15) },
+    ]
+    global.fetch = vi.fn(url => okJson(String(url).includes('/events.json') ? events : {}))
+    const previousUrl = window.location.href
+    window.history.replaceState({}, '', `/?tv=1&building=${encodeURIComponent(building)}`)
+    try {
+      render(<TvBoard onExit={() => {}} />)
+      await screen.findByText('AIRI class')
+      expect(screen.getByRole('button', { name: 'Building AIRI' })).toBeTruthy()
+      expect(screen.queryByText('Rectorat class')).toBeNull()
+    } finally {
+      window.history.replaceState({}, '', previousUrl)
+    }
   })
 
   it('opens at the pinned building, supports Back, and accepts a pointer selection', async () => {

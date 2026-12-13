@@ -1,20 +1,28 @@
 // Shared helpers for the UTCN Timetable frontend.
 // Pure functions only — safe to import from any component or test.
 
+const AIRI_BUILDING = 'UTCN AIRI'
+
 export const CANONICAL_BUILDINGS = [
-  'Rectorat', 'HUB Cluj', 'BT Electro Cluj', 'Daicoviciu Cluj',
+  'Rectorat', AIRI_BUILDING, 'HUB Cluj', 'BT Electro Cluj', 'Daicoviciu Cluj',
   'Baritiu Electro Cluj', 'Baritiu Constructii Cluj', 'Dorobantilor DECIDFR CLUJ',
   'OBSERVATOR CONSTRUCTII CLUJ', 'OBSERVATOR ELECTRO CLUJ', '21 DECEMBRIE INSTALATII CLUJ',
-  'MUNCII CLUJ', 'CUNBM VICTORIEI', 'CUNBM BABES', 'UTCN AIRI',
+  'MUNCII CLUJ', 'CUNBM VICTORIEI', 'CUNBM BABES',
 ]
 
 export const BUILDING_NAMES = {
   'CUNBM VICTORIEI': 'CUNBM VICTORIEI (Baia Mare)',
   'CUNBM BABES': 'CUNBM BABES (Baia Mare)',
+  [AIRI_BUILDING]: 'AIRI',
 }
 
 export function buildingLabel(b) {
-  return BUILDING_NAMES[b] || b
+  const name = String(b ?? '').trim()
+  if (/^(?:utcn\s+)?airi(?:\s*[-–—]\s*artificial intelligence research institute)?$/i.test(name)) {
+    return BUILDING_NAMES[AIRI_BUILDING]
+  }
+  const label = BUILDING_NAMES[b]
+  return typeof label === 'string' ? label : b
 }
 
 export function displayCalendarName(name) {
@@ -56,7 +64,7 @@ export function inferBuildingFromLocation(loc) {
     { keys: ['muncii cluj', 'muncii'], val: 'MUNCII CLUJ' },
     { keys: ['cunbm victoriei', 'victoriei'], val: 'CUNBM VICTORIEI' },
     { keys: ['cunbm babes', 'babes'], val: 'CUNBM BABES' },
-    { keys: ['utcn airi', 'airi'], val: 'UTCN AIRI' },
+    { keys: ['utcn airi', 'airi'], val: AIRI_BUILDING },
   ]
   for (const m of mapping) {
     for (const k of m.keys) {
@@ -72,6 +80,7 @@ export function normalizeBuilding(raw, loc) {
   const rl = r.toLowerCase()
   const ll = (loc || '').toString().toLowerCase()
 
+  if (rl === 'airi') return AIRI_BUILDING
   if (/(^|[^a-z0-9])b[\W_]*t(?=[^a-z]|$)/.test(ll)) return 'BT Electro Cluj'
   for (const c of CANONICAL_BUILDINGS) {
     if (r && rl.indexOf(c.toLowerCase()) !== -1) return c
